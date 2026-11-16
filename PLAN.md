@@ -83,7 +83,7 @@ Reading:
 ### Tasks
 
 - [done] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max (findings above; tests 8 passed, rerun by coordinator).
-- [todo] pose-spike: MediaPipe and Apple Vision 3D sources sending pose stream v0, floor calibration, a receiver that logs fps/latency/jitter; Mac run scripts for the user.
+- [done] pose-spike tooling: MediaPipe and Apple Vision 3D sources sending pose stream v0, floor calibration (reusable normalized points), receiver with summarize; receiver 7 and calibration 6 tests rerun by coordinator; Swift builds on the Mac; Mac venv, model hash and receiver pre-installed. Note: apple-vision stamps t_capture_ns at frame arrival, not the camera presentation time, so its processing latency excludes capture-pipeline delay.
 - [todo] Execute `tests/manual/pose-latency.md` on the Mac (user, at the Mac).
 - [todo] Findings and decisions: density ceiling, CPU vs GPU authoritative sim, pose path.
 
