@@ -84,6 +84,7 @@ Reading:
 
 - OpenCV camera indices on macOS are not stable: in one session index 0 was the iPhone (Continuity Camera) and 1 the OBS virtual camera; minutes later index 0 was the MacBook Pro camera. The order also differs from AVFoundation's discovery order (FaceTime HD first there). The engine must select cameras by AVFoundation name or uniqueID, never by index; the Apple Vision source already selects by name.
 - The first frames after opening the MacBook camera are almost black while auto-exposure settles; calibration now uses a live view (bea13d0).
+- A guessed `--fov 60` made the camera-pose fit fail (> 5 px) and aborted the run. The FOV is now estimated from the floor marks (Zhang's homography constraints), `--fov` is only the fallback, and a poor fit warns instead of aborting (a2aa62d, 9 calibration tests). The engine should do the same, or calibrate intrinsics once per camera.
 
 ### Tasks
 
