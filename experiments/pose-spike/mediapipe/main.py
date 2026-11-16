@@ -29,21 +29,31 @@ def parse_pairs(text):
     return points
 
 
-def get_clicks(frame):
+def get_clicks(frame, cap=None):
+    """Show the camera live while the user clicks the 4 floor marks.
+
+    A single still frame was often black on the Mac, because the camera's
+    auto-exposure had not settled yet; a live view lets the user wait until
+    the floor is visible. Keys: Enter confirms, r resets, Esc skips."""
     points = []
-    name = 'Click floor marks 0,1,2,3; Enter to confirm; Esc to skip'
+    name = 'Click floor marks 0,1,2,3 (live); Enter confirm, r reset, Esc skip'
     def click(event, x, y, _flags, _param):
         if event == cv2.EVENT_LBUTTONDOWN and len(points) < 4:
             points.append((x, y))
     cv2.namedWindow(name); cv2.setMouseCallback(name, click)
     while True:
+        if cap is not None:
+            ok, live = cap.read()
+            if ok and live is not None and live.shape == frame.shape:
+                frame = live
         shown = frame.copy()
         for index, (x, y) in enumerate(points):
-            cv2.circle(shown, (x, y), 5, (0, 255, 0), -1)
-            cv2.putText(shown, str(index), (x + 8, y), cv2.FONT_HERSHEY_SIMPLEX, .6, (0, 255, 0), 2)
+            cv2.circle(shown, (x, y), 6, (0, 255, 0), -1)
+            cv2.putText(shown, str(index), (x + 8, y), cv2.FONT_HERSHEY_SIMPLEX, .9, (0, 255, 0), 2)
         cv2.imshow(name, shown)
-        key = cv2.waitKey(30) & 0xff
+        key = cv2.waitKey(15) & 0xff
         if key == 27: cv2.destroyWindow(name); return None
+        if key in (ord('r'), ord('R')): points.clear()
         if key == 13 and len(points) == 4: cv2.destroyWindow(name); return points
 
 
@@ -123,7 +133,7 @@ def main():
             'or pick another camera: run with --list-devices, then --device N.')
     geometry = None
     if not args.skip_calibration:
-        clicks = get_clicks(frame)
+        clicks = get_clicks(frame, None if args.video else cap)
         if clicks:
             geometry = calibrate(clicks, parse_pairs(args.marks), (frame.shape[1], frame.shape[0]), args.fov)
             save_calibration(clicks, (frame.shape[1], frame.shape[0]))
