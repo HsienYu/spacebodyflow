@@ -14,11 +14,22 @@ Workflow: Hybrid verification (Section 7) -- user classified it as hardware / re
 - Standalone application, real-time capable for live performance.
 - Language: to be chosen with the user.
 
+## Decisions (user, 2026-11-17)
+
+- Sensing, stage 1: one ordinary RGB camera. The user sets the dancer's initial position and the volume size; room position comes from that calibration plus the pose model (monocular gives no absolute depth by itself).
+- Point cloud: a regular 3D lattice of dots filling the defined volume, no image texture. Default volume 6 x 6 x 6 m; density and recording length are user settings.
+- One dancer.
+- Core engine in Rust. Sensing is a separate, swappable source behind a versioned stream; later sources: WiFi CSI or mmWave (comparison given to the user 2026-11-17, not decided).
+- Performance machine: undecided; testing on the Mac (Apple M3 Max, 36 GB, macOS 27.2.1).
+- Export consumers: any of Blender, Rhino, Unreal, 3D print -- support PLY and glTF at least, OBJ likely.
+- Frame rate 25-60 fps; latency as low as possible.
+- Toolchain note: Mac rustc 1.89.0, studio 1.98.1; pin with rust-toolchain.toml.
+
 ## Tasks
 
 - [done] Create repo on studio, private GitHub remote, and the Mac test checkout with push-to-checkout sync.
 - [done] Goal captured (Requirements above).
-- [todo] Decide hardware (camera), performance Mac, and stack with the user.
+- [done] Camera, scope and stack decided (Decisions above).
 - [todo] Spike (Section 6/7, time-boxed): pose latency/fps on the Mac with the real camera; point-cloud sim at target resolution at 60 fps on studio and the Mac.
 - [todo] Write the first manual protocol in `tests/manual/` before implementing hardware-facing code.
 
