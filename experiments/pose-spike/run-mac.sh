@@ -14,7 +14,7 @@ cargo build --release --manifest-path "$here/receiver/Cargo.toml"
 (cd "$here/apple-vision" && swift build -c release)
 if [[ "$source_name" == mediapipe ]]; then
   for arg in "$@"; do
-    if [[ "$arg" == --calibrate-only ]]; then
+    if [[ "$arg" == --calibrate-only || "$arg" == --list-devices ]]; then
       "$venv/bin/python" "$here/mediapipe/main.py" "$@"
       exit 0
     fi
@@ -25,7 +25,7 @@ receiver_pid=$!
 cleanup() {
   kill "$receiver_pid" 2>/dev/null || true
   wait "$receiver_pid" 2>/dev/null || true
-  newest="$(find "$here/runs" -type f -name pose.csv -path "*/$source_name-*/pose.csv" -print | sort | tail -1)"
+  newest="$( { [[ -d "$here/runs" ]] && find "$here/runs" -type f -name pose.csv -path "*/$source_name-*/pose.csv" -print; } | sort | tail -1 )"
   if [[ -n "$newest" ]]; then
     printf '\nCSV: %s\n' "$newest"
     printf 'Summarize: %q summarize %q --static-window 0..10 --marks %q\n' "$here/receiver/target/release/pose-receiver" "$newest" "$here/marks-example.csv"

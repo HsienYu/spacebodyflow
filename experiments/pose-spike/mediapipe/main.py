@@ -62,6 +62,41 @@ def save_calibration(clicks, frame_size):
     print(f'Calibration saved: {path}')
 
 
+def open_capture(source):
+    """Open a camera index or video file; on macOS use AVFoundation explicitly."""
+    import sys
+    if isinstance(source, int) and sys.platform == 'darwin':
+        return cv2.VideoCapture(source, cv2.CAP_AVFOUNDATION)
+    return cv2.VideoCapture(source)
+
+
+def read_first_frame(cap, timeout_s=5.0):
+    """macOS cameras often return no frame right after opening (warm-up, or the
+    first-run permission prompt), so retry for a few seconds before giving up."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        ok, frame = cap.read()
+        if ok and frame is not None:
+            return frame
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.1)
+
+
+def list_devices(max_index=6):
+    for i in range(max_index):
+        cap = open_capture(i)
+        if not cap.isOpened():
+            print(f'device {i}: not available')
+            continue
+        frame = read_first_frame(cap, timeout_s=3.0)
+        if frame is None:
+            print(f'device {i}: opens but delivers no frames (virtual camera not running, or no permission)')
+        else:
+            print(f'device {i}: {frame.shape[1]}x{frame.shape[0]} frames OK')
+        cap.release()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--video', type=Path)
@@ -71,13 +106,21 @@ def main():
     parser.add_argument('--calibrate-only', action='store_true')
     parser.add_argument('--fov', type=float, default=60)
     parser.add_argument('--target', default='127.0.0.1:9600')
+    parser.add_argument('--list-devices', action='store_true', help='probe camera indices 0-5 and exit')
     args = parser.parse_args()
     if args.calibrate_only and args.skip_calibration:
         parser.error('--calibrate-only and --skip-calibration cannot be combined')
-    cap = cv2.VideoCapture(str(args.video) if args.video else args.device)
+    if args.list_devices:
+        list_devices()
+        return
+    cap = open_capture(str(args.video) if args.video else args.device)
     if not cap.isOpened(): raise RuntimeError('Cannot open camera or video')
-    ok, frame = cap.read()
-    if not ok: raise RuntimeError('Cannot read first frame')
+    frame = read_first_frame(cap)
+    if frame is None:
+        raise RuntimeError(
+            'No frame from the camera within 5 s. Check System Settings > Privacy & Security > Camera '
+            'allows your terminal app (then restart the terminal), close other apps using the camera, '
+            'or pick another camera: run with --list-devices, then --device N.')
     geometry = None
     if not args.skip_calibration:
         clicks = get_clicks(frame)
