@@ -1,0 +1,8 @@
+.venv/
+mediapipe/pose_landmarker_full.task
+runs/
+receiver/target/
+apple-vision/.build/
+__pycache__/
+.pytest_cache/
+*.pyc
