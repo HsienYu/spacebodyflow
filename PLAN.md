@@ -61,9 +61,28 @@ Every pose source sends one UDP datagram per frame to `127.0.0.1:9600` (configur
 - Mode bounce: spring to rest position (stiffness) plus damping; `restitution` sets how much it overshoots. Mode persist: no spring; damping brings the dot to rest where it was pushed.
 - Fixed timestep; same inputs must give the same output on the same machine.
 
+### Findings: lattice-bench (2026-11-17, coordinator-verified)
+
+600 steps per spacing, 6 x 6 x 6 m, synthetic 15-capsule dancer, bounce mode defaults. Cells are mean/p95 ms per step. Studio ran under a 200% CPU quota (2 cores, thermal limit), so its CPU rayon column understates the machine; the Mac ran unthrottled (14 cores).
+
+| Spacing | Dots | Snapshot | Mac CPU rayon | Mac GPU compute | Mac render | Studio CPU rayon | Studio GPU compute | Studio render |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 20 cm | 29,791 | 1.4 MiB | 0.15/0.22 | 0.34/0.53 | 0.42/0.51 | 0.28/0.31 | 0.07/0.07 | 0.06/0.07 |
+| 10 cm | 226,981 | 10.4 MiB | 0.34/0.45 | 0.31/0.39 | 0.70/0.79 | 1.45/1.60 | 0.10/0.11 | 0.16/0.19 |
+| 7.5 cm | 531,441 | 24.3 MiB | 0.54/0.64 | 0.39/0.49 | 1.14/1.24 | 2.89/3.10 | 0.17/0.25 | 0.32/0.38 |
+| 5 cm | 1,771,561 | 81.1 MiB | 1.29/1.50 | 1.09/1.30 | 2.88/3.47 | 8.10/8.67 | 0.93/1.00 | 0.91/1.00 |
+
+Full tables: `experiments/lattice-bench/results/` (`uglycat-rog-z13-1794870809.*`, `mac-m3max-1794871108.*`). Adapters: AMD Radeon 8060S (RADV, Vulkan); Apple M3 Max (Metal).
+
+Reading:
+- Every spacing down to 5 cm fits a 60 fps frame (16.7 ms) on both hosts with large headroom for the sim step; the ceiling will come from rendering quality and per-frame CPU-to-GPU upload, not the sim. Full-state readback at 5 cm costs 4.3/7.0 ms (Mac) and 7.4/8.0 ms (studio), a proxy for that transfer.
+- On the M3 Max the CPU (rayon) step is as fast as the GPU step. Proposed: the authoritative sim runs on the CPU (deterministic, bit-identical rayon vs single-thread is tested), the GPU only renders. CPU vs GPU max position difference after 600 steps was at most 2.4e-7 m on both backends, so a GPU sim would also be acceptable if ever needed.
+- Keyframe storage is the real constraint: a full state is 48 bytes per dot (81 MiB at 5 cm). One keyframe per second for 10 minutes would be about 48 GiB at 5 cm and 6.1 GiB at 10 cm. The engine needs sparse keyframes (only dots away from rest or moving, position and velocity only) and/or keyframes every 5-10 s with re-simulation (600 steps at 5 cm is about 0.8 s on the Mac).
+- Caveats: default parameters move dots at most about 4 cm, so sensitivity needs tuning for a visible effect; the render benchmark draws plain points with an orthographic projection, lighter than a real renderer; the influence mask assumes the 6 m volume; the Mac result file was named `host-*` because the hostname lookup reads `$HOSTNAME`/`/etc/hostname` only (renamed by the coordinator).
+
 ### Tasks
 
-- [todo] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max.
+- [done] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max (findings above; tests 8 passed, rerun by coordinator).
 - [todo] pose-spike: MediaPipe and Apple Vision 3D sources sending pose stream v0, floor calibration, a receiver that logs fps/latency/jitter; Mac run scripts for the user.
 - [todo] Execute `tests/manual/pose-latency.md` on the Mac (user, at the Mac).
 - [todo] Findings and decisions: density ceiling, CPU vs GPU authoritative sim, pose path.
