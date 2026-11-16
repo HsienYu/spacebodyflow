@@ -121,3 +121,43 @@ def test_falls_back_to_flag_when_fov_is_not_estimable():
     calibrate(image.reshape(4, 2), room, (width, height), fov, report=report)
     assert report["fov_estimated"] is None
     assert report["fov_used"] == pytest.approx(fov)
+
+
+def _write_video(path, frames=12, size=(320, 240)):
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*'MJPG'), 30, size)
+    assert writer.isOpened()
+    for i in range(frames):
+        frame = np.full((size[1], size[0], 3), (i * 20) % 255, dtype=np.uint8)
+        writer.write(frame)
+    writer.release()
+
+
+@pytest.mark.parametrize("extra", [["--skip-calibration"]])
+def test_full_run_on_video_sends_one_datagram_per_frame(tmp_path, monkeypatch, extra):
+    """End-to-end smoke test of main() without a camera or a display: the
+    skip-calibration path once crashed with UnboundLocalError on `ok`."""
+    from pathlib import Path
+    import socket as socketlib
+    if not (Path(mediapipe_main.__file__).with_name('pose_landmarker_full.task')).exists():
+        pytest.skip("pose model not downloaded (run get_model.sh)")
+    video = tmp_path / "synthetic.avi"
+    _write_video(video)
+    listener = socketlib.socket(socketlib.AF_INET, socketlib.SOCK_DGRAM)
+    listener.bind(("127.0.0.1", 0)); listener.settimeout(2)
+    port = listener.getsockname()[1]
+    for name in ("imshow", "destroyAllWindows", "namedWindow"):
+        monkeypatch.setattr(mediapipe_main.cv2, name, lambda *a, **k: None)
+    monkeypatch.setattr(mediapipe_main.cv2, "waitKey", lambda *a, **k: -1)
+    monkeypatch.setattr("sys.argv", ["main.py", "--video", str(video), "--target", f"127.0.0.1:{port}", *extra])
+    mediapipe_main.main()
+    received = []
+    try:
+        while True:
+            received.append(listener.recv(65536))
+    except socketlib.timeout:
+        pass
+    listener.close()
+    assert len(received) == 12
+    import json
+    first = json.loads(received[0])
+    assert first["v"] == 0 and first["space"] == "camera" and first["frame"] == 0

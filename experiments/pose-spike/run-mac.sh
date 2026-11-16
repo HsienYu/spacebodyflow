@@ -20,16 +20,18 @@ if [[ "$source_name" == mediapipe ]]; then
     fi
   done
 fi
+run_marker="$(mktemp)"
 "$here/receiver/target/release/pose-receiver" listen &
 receiver_pid=$!
 cleanup() {
   kill "$receiver_pid" 2>/dev/null || true
   wait "$receiver_pid" 2>/dev/null || true
-  newest="$( { [[ -d "$here/runs" ]] && find "$here/runs" -type f -name pose.csv -path "*/$source_name-*/pose.csv" -print; } | sort | tail -1 )"
+  newest="$( { [[ -d "$here/runs" ]] && find "$here/runs" -type f -name pose.csv -path "*/$source_name-*/pose.csv" -newer "$run_marker" -print; } | sort | tail -1 )"
   if [[ -n "$newest" ]]; then
     printf '\nCSV: %s\n' "$newest"
     printf 'Summarize: %q summarize %q --static-window 0..10 --marks %q\n' "$here/receiver/target/release/pose-receiver" "$newest" "$here/marks-example.csv"
-  else printf 'No CSV was written.\n' >&2; fi
+  else printf 'No CSV was written in this run.\n' >&2; fi
+  rm -f "$run_marker"
 }
 trap cleanup EXIT
 sleep 1

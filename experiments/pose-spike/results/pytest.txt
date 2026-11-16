@@ -1,17 +1,18 @@
 ============================= test session starts ==============================
 platform linux -- Python 3.11.16, pytest-8.4.2, pluggy-1.7.0 -- /home/uglycat/orca/workspaces/spacebodyflow/spacebodyflow-pose-spike/experiments/pose-spike/.venv/bin/python
 cachedir: .pytest_cache
-rootdir: /home/uglycat/GitRepos/spacebodyflow-fov/experiments/pose-spike/mediapipe
-collecting ... collected 9 items
+rootdir: /home/uglycat/GitRepos/spacebodyflow-skipcal/experiments/pose-spike/mediapipe
+collecting ... collected 10 items
 
-tests/test_calibration.py::test_known_pose_and_floor_projection PASSED   [ 11%]
-tests/test_calibration.py::test_rejects_collinear_marks PASSED           [ 22%]
-tests/test_calibration.py::test_rejects_bad_fov PASSED                   [ 33%]
-tests/test_calibration.py::test_normalized_points_scale_to_actual_frame_size PASSED [ 44%]
-tests/test_calibration.py::test_normalized_points_reject_out_of_range PASSED [ 55%]
-tests/test_calibration.py::test_calibration_text_is_reusable_without_images PASSED [ 66%]
-tests/test_calibration.py::test_estimates_fov_from_marks_when_flag_is_wrong PASSED [ 77%]
-tests/test_calibration.py::test_inconsistent_marks_warn_instead_of_failing PASSED [ 88%]
-tests/test_calibration.py::test_falls_back_to_flag_when_fov_is_not_estimable PASSED [100%]
+tests/test_calibration.py::test_known_pose_and_floor_projection PASSED   [ 10%]
+tests/test_calibration.py::test_rejects_collinear_marks PASSED           [ 20%]
+tests/test_calibration.py::test_rejects_bad_fov PASSED                   [ 30%]
+tests/test_calibration.py::test_normalized_points_scale_to_actual_frame_size PASSED [ 40%]
+tests/test_calibration.py::test_normalized_points_reject_out_of_range PASSED [ 50%]
+tests/test_calibration.py::test_calibration_text_is_reusable_without_images PASSED [ 60%]
+tests/test_calibration.py::test_estimates_fov_from_marks_when_flag_is_wrong PASSED [ 70%]
+tests/test_calibration.py::test_inconsistent_marks_warn_instead_of_failing PASSED [ 80%]
+tests/test_calibration.py::test_falls_back_to_flag_when_fov_is_not_estimable PASSED [ 90%]
+tests/test_calibration.py::test_full_run_on_video_sends_one_datagram_per_frame[extra0] PASSED [100%]
 
-============================== 9 passed in 0.29s ===============================
+============================== 10 passed in 2.55s ==============================

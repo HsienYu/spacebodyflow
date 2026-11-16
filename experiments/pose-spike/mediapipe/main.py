@@ -132,6 +132,7 @@ def main():
             'No frame from the camera within 5 s. Check System Settings > Privacy & Security > Camera '
             'allows your terminal app (then restart the terminal), close other apps using the camera, '
             'or pick another camera: run with --list-devices, then --device N.')
+    ok = True  # the first frame is already in hand
     geometry = None
     if not args.skip_calibration:
         clicks = get_clicks(frame, None if args.video else cap)
@@ -194,6 +195,8 @@ def main():
                 cv2.imshow('Pose preview', frame)
                 if cv2.waitKey(1) & 0xff == 27: break
                 frame_no += 1; ok, frame = cap.read()
+        except KeyboardInterrupt:
+            pass  # Ctrl-C is the normal way to end a run
         finally:
             cap.release(); sock.close(); cv2.destroyAllWindows()
 
