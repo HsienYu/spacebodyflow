@@ -110,7 +110,7 @@ Reading:
 - Open questions: Whether Apple Vision 3D body pose is usable at 25+ fps on the M3 Max is unknown until the user runs it.
 
 ### 2026-11-17 00:43 CET -- Claude Code (CTO seat, coordinator)
-- State: lattice-bench and pose-spike verified and merged; first MediaPipe measurement recorded (camera-limited 16 fps in a dim room). lattice-viewer dispatched to Codex gpt-6-sol medium (Orca \`ctx_34f390a0656d\`, worktree \`~/orca/workspaces/spacebodyflow/spacebodyflow-lattice-viewer\`, from 76c2924).
+- State: lattice-bench and pose-spike verified and merged; first MediaPipe measurement recorded (camera-limited 16 fps in a dim room). lattice-viewer dispatched to Codex gpt-6-sol medium (Orca `ctx_34f390a0656d`, worktree `~/orca/workspaces/spacebodyflow/spacebodyflow-lattice-viewer`, from 76c2924).
 - Decisions: The viewer listens for pose stream v0 on port 9601 so it does not clash with the pose-spike receiver on 9600; it reuses the lattice-bench lib by path dependency rather than copying the sim; a screenshot mode lets the coordinator verify rendering without a display.
 - Next steps: On worker_done, rerun tests, inspect the screenshots, build and run on the Mac, hand the user the run commands.
 - Open questions: Default sensitivity and the camera-space anchor for MediaPipe's hip-centred landmarks will need the user's eye.
