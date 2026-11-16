@@ -60,3 +60,64 @@ def test_calibration_text_is_reusable_without_images(tmp_path, monkeypatch, caps
     files = list((tmp_path / 'runs').glob('mediapipe-*/calibration.txt'))
     assert len(files) == 1
     assert files[0].read_text() in printed
+
+
+def _project(room, fov, width, height, pitch_deg=-25.0, cam_height=1.5, cam_back=4.0, yaw_deg=8.0):
+    """Synthetic camera: at (1, cam_height, -cam_back) looking toward +z, pitched down."""
+    focal = width / (2 * np.tan(np.deg2rad(fov) / 2))
+    camera = np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]], dtype=float)
+    p, y = np.deg2rad(pitch_deg), np.deg2rad(yaw_deg)
+    # room->camera: flip y (camera y down), then pitch about x, then yaw about y
+    flip = np.diag([1., -1., 1.])
+    rx = np.array([[1, 0, 0], [0, np.cos(p), -np.sin(p)], [0, np.sin(p), np.cos(p)]])
+    ry = np.array([[np.cos(y), 0, np.sin(y)], [0, 1, 0], [-np.sin(y), 0, np.cos(y)]])
+    rotation = rx @ flip @ ry
+    centre = np.array([1., cam_height, -cam_back])
+    tvec = (-rotation @ centre).reshape(3, 1)
+    rvec, _ = cv2.Rodrigues(rotation)
+    object_points = np.column_stack((room[:, 0], np.zeros(len(room)), room[:, 1]))
+    image, _ = cv2.projectPoints(object_points, rvec, tvec, camera, None)
+    return image.reshape(-1, 2)
+
+
+def test_estimates_fov_from_marks_when_flag_is_wrong():
+    room = np.array([[0, 0], [2, 0], [2, 2], [0, 2]], dtype=float)
+    image = _project(room, fov=75, width=1920, height=1080)
+    report = {}
+    h, rotation, _ = calibrate(image, room, (1920, 1080), 60, report=report)
+    assert report["fov_estimated"] == pytest.approx(75, abs=0.5)
+    assert report["fov_used"] == pytest.approx(75, abs=0.5)
+    assert report["max_reprojection_px"] < 0.5
+    assert not report["warning"]
+    assert np.allclose(floor_point(h, image[2]), room[2], atol=1e-4)
+
+
+def test_inconsistent_marks_warn_instead_of_failing():
+    room = np.array([[0, 0], [2, 0], [2, 2], [0, 2]], dtype=float)
+    image = _project(room, fov=75, width=1920, height=1080)
+    image[1] += [150, -90]  # a badly misplaced click; a free focal length absorbs small errors
+    report = {}
+    h, _, _ = calibrate(image, room, (1920, 1080), 60, report=report)
+    assert report["max_reprojection_px"] > 5
+    assert "reprojection" in report["warning"]
+    for clicked, mark in zip(image, room):  # the floor mapping itself stays exact
+        assert np.allclose(floor_point(h, clicked), mark, atol=1e-4)
+
+
+def test_falls_back_to_flag_when_fov_is_not_estimable():
+    """Camera straight above the floor: the view is fronto-parallel, so the
+    homography carries no focal-length information."""
+    room = np.array([[0, 0], [2, 0], [2, 2], [0, 2]], dtype=float)
+    width, height, fov = 1920, 1080, 70
+    focal = width / (2 * np.tan(np.deg2rad(fov) / 2))
+    camera = np.array([[focal, 0, width / 2], [0, focal, height / 2], [0, 0, 1]], dtype=float)
+    rotation = np.array([[1., 0, 0], [0, 0, 1], [0, -1, 0]])  # camera z = room -y (looking down)
+    centre = np.array([1., 3., 1.])
+    rvec, _ = cv2.Rodrigues(rotation)
+    tvec = (-rotation @ centre).reshape(3, 1)
+    object_points = np.column_stack((room[:, 0], np.zeros(4), room[:, 1]))
+    image, _ = cv2.projectPoints(object_points, rvec, tvec, camera, None)
+    report = {}
+    calibrate(image.reshape(4, 2), room, (width, height), fov, report=report)
+    assert report["fov_estimated"] is None
+    assert report["fov_used"] == pytest.approx(fov)

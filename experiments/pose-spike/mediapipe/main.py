@@ -57,13 +57,14 @@ def get_clicks(frame, cap=None):
         if key == 13 and len(points) == 4: cv2.destroyWindow(name); return points
 
 
-def save_calibration(clicks, frame_size):
+def save_calibration(clicks, frame_size, fov=None):
     width, height = frame_size
     pixels = ';'.join(f'{x},{y}' for x, y in clicks)
     normalized = ';'.join(f'{x:.8f},{y:.8f}' for x, y in normalized_image_points(clicks, frame_size))
     output = (f'frame size: {width}x{height}\n'
               f"--image-points '{pixels}'\n"
-              f"--image-points-normalized '{normalized}'\n")
+              f"--image-points-normalized '{normalized}'\n"
+              + (f"--fov {fov:.1f}\n" if fov is not None else ""))
     run_dir = Path(__file__).resolve().parent.parent / 'runs' / f"mediapipe-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
     run_dir.mkdir(parents=True, exist_ok=False)
     path = run_dir / 'calibration.txt'
@@ -135,8 +136,14 @@ def main():
     if not args.skip_calibration:
         clicks = get_clicks(frame, None if args.video else cap)
         if clicks:
-            geometry = calibrate(clicks, parse_pairs(args.marks), (frame.shape[1], frame.shape[0]), args.fov)
-            save_calibration(clicks, (frame.shape[1], frame.shape[0]))
+            report = {}
+            geometry = calibrate(clicks, parse_pairs(args.marks), (frame.shape[1], frame.shape[0]), args.fov, report=report)
+            source = 'estimated from the marks' if report['fov_estimated'] is not None else 'from --fov'
+            print(f"Calibration: horizontal FOV {report['fov_used']:.1f} deg ({source}), "
+                  f"max reprojection {report['max_reprojection_px']:.1f} px")
+            if report['warning']:
+                print(f"WARNING: {report['warning']}")
+            save_calibration(clicks, (frame.shape[1], frame.shape[0]), report['fov_used'])
         elif args.calibrate_only:
             cap.release()
             cv2.destroyAllWindows()
