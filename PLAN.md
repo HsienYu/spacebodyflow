@@ -80,6 +80,11 @@ Reading:
 - Keyframe storage is the real constraint: a full state is 48 bytes per dot (81 MiB at 5 cm). One keyframe per second for 10 minutes would be about 48 GiB at 5 cm and 6.1 GiB at 10 cm. The engine needs sparse keyframes (only dots away from rest or moving, position and velocity only) and/or keyframes every 5-10 s with re-simulation (600 steps at 5 cm is about 0.8 s on the Mac).
 - Caveats: default parameters move dots at most about 4 cm, so sensitivity needs tuning for a visible effect; the render benchmark draws plain points with an orthographic projection, lighter than a real renderer; the influence mask assumes the 6 m volume; the Mac result file was named `host-*` because the hostname lookup reads `$HOSTNAME`/`/etc/hostname` only (renamed by the coordinator).
 
+### Findings: pose-spike, early (2026-11-17, user on the Mac)
+
+- OpenCV camera indices on macOS are not stable: in one session index 0 was the iPhone (Continuity Camera) and 1 the OBS virtual camera; minutes later index 0 was the MacBook Pro camera. The order also differs from AVFoundation's discovery order (FaceTime HD first there). The engine must select cameras by AVFoundation name or uniqueID, never by index; the Apple Vision source already selects by name.
+- The first frames after opening the MacBook camera are almost black while auto-exposure settles; calibration now uses a live view (bea13d0).
+
 ### Tasks
 
 - [done] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max (findings above; tests 8 passed, rerun by coordinator).
