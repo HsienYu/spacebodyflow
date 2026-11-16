@@ -93,6 +93,7 @@ Reading:
 - [done] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max (findings above; tests 8 passed, rerun by coordinator).
 - [done] pose-spike tooling: MediaPipe and Apple Vision 3D sources sending pose stream v0, floor calibration (reusable normalized points), receiver with summarize; receiver 7 and calibration 6 tests rerun by coordinator; Swift builds on the Mac; Mac venv, model hash and receiver pre-installed. Note: apple-vision stamps t_capture_ns at frame arrival, not the camera presentation time, so its processing latency excludes capture-pipeline delay.
 - [todo] Execute `tests/manual/pose-latency.md` on the Mac (user, at the Mac).
+- [todo] lattice-viewer (user approved 2026-11-17): windowed prototype on the Mac, synthetic or live MediaPipe pose, bounce/persist with live parameter sliders, spacing switch, frame timings.
 - [todo] Findings and decisions: density ceiling, CPU vs GPU authoritative sim, pose path.
 
 ## Handoff Log
@@ -107,3 +108,9 @@ Reading:
 - Decisions: Codex for both (general clear-spec work, Codex weekly 64% used, reset 2026-11-19 17:13 CET). Pose stream v0 and the lattice model were fixed in this plan before dispatch so both spikes share them.
 - Next steps: On each worker_done, verify (rerun tests in the worktree, review diff), run lattice-bench on the Mac over SSH, build the Swift and Rust parts on the Mac, then hand `run-mac.sh` to the user for the camera protocol.
 - Open questions: Whether Apple Vision 3D body pose is usable at 25+ fps on the M3 Max is unknown until the user runs it.
+
+### 2026-11-17 00:43 CET -- Claude Code (CTO seat, coordinator)
+- State: lattice-bench and pose-spike verified and merged; first MediaPipe measurement recorded (camera-limited 16 fps in a dim room). lattice-viewer dispatched to Codex gpt-6-sol medium (Orca \`ctx_34f390a0656d\`, worktree \`~/orca/workspaces/spacebodyflow/spacebodyflow-lattice-viewer\`, from 76c2924).
+- Decisions: The viewer listens for pose stream v0 on port 9601 so it does not clash with the pose-spike receiver on 9600; it reuses the lattice-bench lib by path dependency rather than copying the sim; a screenshot mode lets the coordinator verify rendering without a display.
+- Next steps: On worker_done, rerun tests, inspect the screenshots, build and run on the Mac, hand the user the run commands.
+- Open questions: Default sensitivity and the camera-space anchor for MediaPipe's hip-centred landmarks will need the user's eye.
