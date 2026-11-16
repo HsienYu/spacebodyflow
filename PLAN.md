@@ -23,6 +23,7 @@ Workflow: Hybrid verification (Section 7) -- user classified it as hardware / re
 - Performance machine: undecided; testing on the Mac (Apple M3 Max, 36 GB, macOS 27.2.1).
 - Export consumers: any of Blender, Rhino, Unreal, 3D print -- support PLY and glTF at least, OBJ likely.
 - Frame rate 25-60 fps; latency as low as possible.
+- UI language: English only (user, 2026-11-17); no zh_TW strings needed in the app.
 - Toolchain note: Mac rustc 1.89.0, studio 1.98.1; pin with rust-toolchain.toml.
 
 ## Tasks
