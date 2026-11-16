@@ -2,6 +2,7 @@ import argparse
 import json
 import socket
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import cv2
@@ -9,7 +10,7 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
-from calibration import calibrate, place_joints
+from calibration import calibrate, normalized_image_points, place_joints
 
 NAMES = {0: 'nose', 2: 'left_eye', 5: 'right_eye', 7: 'left_ear', 8: 'right_ear',
          11: 'left_shoulder', 12: 'right_shoulder', 13: 'left_elbow', 14: 'right_elbow',
@@ -46,15 +47,33 @@ def get_clicks(frame):
         if key == 13 and len(points) == 4: cv2.destroyWindow(name); return points
 
 
+def save_calibration(clicks, frame_size):
+    width, height = frame_size
+    pixels = ';'.join(f'{x},{y}' for x, y in clicks)
+    normalized = ';'.join(f'{x:.8f},{y:.8f}' for x, y in normalized_image_points(clicks, frame_size))
+    output = (f'frame size: {width}x{height}\n'
+              f"--image-points '{pixels}'\n"
+              f"--image-points-normalized '{normalized}'\n")
+    run_dir = Path(__file__).resolve().parent.parent / 'runs' / f"mediapipe-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')}"
+    run_dir.mkdir(parents=True, exist_ok=False)
+    path = run_dir / 'calibration.txt'
+    path.write_text(output, encoding='utf-8')
+    print(output, end='')
+    print(f'Calibration saved: {path}')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--video', type=Path)
     parser.add_argument('--device', type=int, default=0)
     parser.add_argument('--marks', default='0,0;2,0;2,2;0,2')
     parser.add_argument('--skip-calibration', action='store_true')
+    parser.add_argument('--calibrate-only', action='store_true')
     parser.add_argument('--fov', type=float, default=60)
     parser.add_argument('--target', default='127.0.0.1:9600')
     args = parser.parse_args()
+    if args.calibrate_only and args.skip_calibration:
+        parser.error('--calibrate-only and --skip-calibration cannot be combined')
     cap = cv2.VideoCapture(str(args.video) if args.video else args.device)
     if not cap.isOpened(): raise RuntimeError('Cannot open camera or video')
     ok, frame = cap.read()
@@ -64,6 +83,15 @@ def main():
         clicks = get_clicks(frame)
         if clicks:
             geometry = calibrate(clicks, parse_pairs(args.marks), (frame.shape[1], frame.shape[0]), args.fov)
+            save_calibration(clicks, (frame.shape[1], frame.shape[0]))
+        elif args.calibrate_only:
+            cap.release()
+            cv2.destroyAllWindows()
+            raise RuntimeError('Calibration was cancelled')
+    if args.calibrate_only:
+        cap.release()
+        cv2.destroyAllWindows()
+        return
     # Discard the paused calibration frame before latency measurement.
     if not args.skip_calibration:
         ok, frame = cap.read()

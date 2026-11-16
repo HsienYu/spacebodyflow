@@ -6,4 +6,4 @@ Run from `experiments/pose-spike/mediapipe` after the local environment is insta
 ../.venv/bin/python -m pytest -q tests
 ```
 
-`test_calibration.py` checks the floor homography, camera-pose rotation, ankle floor anchoring, and rejection of collinear marks and an invalid field of view. It uses synthetic points and creates no camera frames or video. There are no fixtures or mocks. The tests cover the prototype's four-mark room-placement requirement; camera accuracy still needs the Mac manual protocol.
+`test_calibration.py` checks the floor homography, camera-pose rotation, ankle floor anchoring, normalized point scaling across frame sizes, the reusable calibration text, and rejection of invalid marks or coordinates. It uses synthetic points and creates no camera frames or video. The calibration text test writes only to a pytest temporary directory. The tests cover the prototype's four-mark room-placement requirement; camera accuracy still needs the Mac manual protocol.

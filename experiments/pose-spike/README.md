@@ -4,14 +4,14 @@ Workflow: time-boxed prototype plus hybrid manual verification. This directory i
 
 ## Mac setup and run
 
-Run from the Mac's own Terminal, because camera access is denied to SSH sessions. Have Rust with toolchain 1.98.1, Swift 6.4.2, Xcode tools, and `/opt/homebrew/bin/python3.11` installed. The launcher creates `.venv`, installs exact Python versions, verifies the official model SHA-256, builds both binaries, and starts a receiver and source. Escape stops MediaPipe; Ctrl-C stops either source. The printed CSV path and summarize command refer to the run just recorded.
+Run from the Mac's own Terminal, because camera access is denied to SSH sessions. Have Rust with toolchain 1.98.1, Swift 6.4.2, Xcode tools, and `/opt/homebrew/bin/python3.11` installed. The launcher creates `.venv`, installs exact Python versions, verifies the official model SHA-256, and builds both binaries. A normal run starts the receiver and source; `--calibrate-only` opens the MediaPipe click window and exits without starting the receiver. Escape stops MediaPipe; Ctrl-C stops either source. A normal run prints its CSV path and summarize command.
 
 ```sh
-./experiments/pose-spike/run-mac.sh mediapipe --marks '0,0;2,0;2,2;0,2' --fov 60
-./experiments/pose-spike/run-mac.sh apple-vision --marks '0,0;2,0;2,2;0,2' --image-points 'u0,v0;u1,v1;u2,v2;u3,v3' --fov 60
+./experiments/pose-spike/run-mac.sh mediapipe --calibrate-only --marks '0,0;2,0;2,2;0,2' --fov 60
+./experiments/pose-spike/run-mac.sh apple-vision --marks '0,0;2,0;2,2;0,2' --image-points-normalized '<paste printed x0,y0;x1,y1;x2,y2;x3,y3>' --fov 60
 ```
 
-For Apple Vision, obtain image pixel coordinates from a 1280x720 camera still or preview, in top-left image coordinates, in the same order as room marks. The CLI image points must match the active camera resolution; use `--device 'Exact Camera Name'` if needed. This CLI entry is the time-boxed substitute for a click window. MediaPipe shows the first frame and asks for four clicks in order, then Enter; Escape skips calibration. Skipping calibration gives `space: camera`. To skip Apple Vision calibration, omit both point flags.
+MediaPipe shows the first frame and asks for four clicks in room-mark order, then Enter. It prints both `--image-points` in pixels with frame size and `--image-points-normalized` in the exact format Apple Vision accepts, and saves both in a gitignored `runs/mediapipe-<timestamp>/calibration.txt`. Copy only the quoted normalized values into the second command. The full MediaPipe run also prints and saves these values. Normalized coordinates have a top-left origin, x right and y down, and are multiplied by Apple Vision's actual `CVPixelBuffer` width and height; Vision's bottom-left-origin ankle coordinates are flipped before the same floor projection. This allows a resolution change but assumes the same camera position, field of view and framing. `--image-points` in pixels remains available when the capture resolution is identical. Apple Vision still has no click window; use `--device 'Exact Camera Name'` if needed. Escape during MediaPipe calibration skips it for a full run and cancels `--calibrate-only`. Skipping calibration gives `space: camera`; omit both Apple Vision point flags and `--marks` to skip it there.
 
 The receiver can run separately: `receiver/target/release/pose-receiver listen --bind 127.0.0.1:9600`. Each source accepts `--target 127.0.0.1:9600`. The receiver creates `runs/<source>-<UTC timestamp>/pose.csv`; runs are gitignored. If two runs start in the same second with one receiver, use separate runs after stopping the receiver.
 
@@ -33,4 +33,4 @@ MediaPipe model: Google's [official full float16 task bundle](https://storage.go
 
 ## Findings
 
-On the studio Linux host, the receiver's Rust unit tests and synthetic Python calibration tests were run; outputs are in `results/`. The official MediaPipe model checksum was measured. No studio camera was used, no frames were recorded, and neither the Swift package nor actual Mac camera throughput was verified. The coordinator must build Swift on the M3 Max and correct any macOS API or Swift 6 concurrency errors before the user executes the manual protocol. No fps, latency, jitter, position error, or tracking-loss claim can be made yet for either camera source.
+On the studio Linux host, the receiver's Rust unit tests and synthetic Python calibration tests were run; outputs are in `results/`. The official MediaPipe model checksum was measured. No studio camera was used and no frames were recorded. The previous Apple Vision package compiled on the M3 Max; the new normalized-point branch still needs a Mac build and camera check. No fps, latency, jitter, position error, or tracking-loss claim can be made yet for either camera source.

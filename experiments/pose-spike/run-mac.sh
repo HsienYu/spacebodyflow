@@ -3,7 +3,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 source_name="${1:-}"
 if [[ "$source_name" != mediapipe && "$source_name" != apple-vision ]]; then
-  printf 'Usage: %s mediapipe|apple-vision [source flags]\n' "$0" >&2; exit 2
+  printf 'Usage: %s mediapipe [--calibrate-only] [source flags]\n       %s apple-vision --marks x,z\\;... --image-points-normalized x,y\\;... [source flags]\n' "$0" "$0" >&2; exit 2
 fi
 shift
 venv="$here/.venv"
@@ -12,6 +12,14 @@ if [[ ! -d "$venv" ]]; then /opt/homebrew/bin/python3.11 -m venv "$venv"; fi
 "$here/mediapipe/get_model.sh"
 cargo build --release --manifest-path "$here/receiver/Cargo.toml"
 (cd "$here/apple-vision" && swift build -c release)
+if [[ "$source_name" == mediapipe ]]; then
+  for arg in "$@"; do
+    if [[ "$arg" == --calibrate-only ]]; then
+      "$venv/bin/python" "$here/mediapipe/main.py" "$@"
+      exit 0
+    fi
+  done
+fi
 "$here/receiver/target/release/pose-receiver" listen &
 receiver_pid=$!
 cleanup() {

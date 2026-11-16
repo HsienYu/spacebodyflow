@@ -8,6 +8,14 @@ import CoreVideo
 struct Joint: Encodable { let name: String; let x, y, z, conf: Double }
 struct Packet: Encodable { let v: Int = 0; let source: String = "apple-vision"; let frame: UInt64; let t_capture_ns, t_send_ns: UInt64; let space: String; let joints: [Joint] }
 struct Pair { let x, z: Double }
+func pixelPoints(_ points: [Pair], width: Double, height: Double, normalized: Bool) throws -> [Pair] {
+    guard width > 0, height > 0 else { throw NSError(domain: "PoseSpike", code: 7, userInfo: [NSLocalizedDescriptionKey: "Invalid camera frame size"]) }
+    if normalized {
+        guard points.allSatisfy({ (0...1).contains($0.x) && (0...1).contains($0.z) }) else { throw NSError(domain: "PoseSpike", code: 8, userInfo: [NSLocalizedDescriptionKey: "Normalized image points must be in 0..1"]) }
+        return points.map { Pair(x: $0.x * width, z: $0.z * height) }
+    }
+    return points
+}
 func parsePairs(_ s: String) throws -> [Pair] {
     let pairs = try s.split(separator: ";").map { part -> Pair in
         let bits = part.split(separator: ",")
@@ -64,11 +72,11 @@ func monotonicNS() -> UInt64 { DispatchTime.now().uptimeNanoseconds }
 final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     let session = AVCaptureSession(); let queue = DispatchQueue(label: "pose-spike.capture")
     let connection: NWConnection; let encoder = JSONEncoder()
-    let room: [Pair]?; let image: [Pair]?; let fov: Double
+    let room: [Pair]?; let image: [Pair]?; let imageNormalized: Bool; let fov: Double
     var calibration: Calibration?; var frame: UInt64 = 0; var lastReport = monotonicNS(); var recentFrames = 0
-    init(host: String, port: UInt16, room: [Pair]?, image: [Pair]?, fov: Double) {
+    init(host: String, port: UInt16, room: [Pair]?, image: [Pair]?, imageNormalized: Bool, fov: Double) {
         self.connection = NWConnection(host: NWEndpoint.Host(host), port: NWEndpoint.Port(rawValue: port)!, using: .udp)
-        self.room = room; self.image = image; self.fov = fov; super.init(); connection.start(queue: queue)
+        self.room = room; self.image = image; self.imageNormalized = imageNormalized; self.fov = fov; super.init(); connection.start(queue: queue)
     }
     func start(deviceName: String?) throws {
         let devices = AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .external], mediaType: .video, position: .unspecified).devices
@@ -85,7 +93,10 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let captureNS = monotonicNS(); guard let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let width = Double(CVPixelBufferGetWidth(buffer)), height = Double(CVPixelBufferGetHeight(buffer))
         if calibration == nil, let image, let room {
-            do { calibration = try Calibration(image: image, room: room, width: width, height: height, fov: fov) }
+            do {
+                let pixels = try pixelPoints(image, width: width, height: height, normalized: imageNormalized)
+                calibration = try Calibration(image: pixels, room: room, width: width, height: height, fov: fov)
+            }
             catch { print("Calibration failed: \(error)", to: &stderr); session.stopRunning(); return }
         }
         var joints: [Joint] = []
@@ -103,6 +114,7 @@ final class Capture: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 var anchor = SIMD3<Double>(repeating: 0)
                 if let c = calibration {
                     let a = try pose.pointInImage(.leftAnkle), b = try pose.pointInImage(.rightAnkle)
+                    // Vision's normalized y is bottom-up; clicked calibration y is top-down.
                     let floor = c.floor((a.x+b.x)*width/2, (1-(a.y+b.y)/2)*height)
                     anchor = SIMD3(floor.x,0,floor.y)
                 }
@@ -127,12 +139,15 @@ struct Stderr: TextOutputStream { mutating func write(_ string: String) { FileHa
 var stderr = Stderr()
 do {
     let room = try option("--marks").map(parsePairs)
-    let image = try option("--image-points").map(parsePairs)
-    guard (room == nil) == (image == nil) else { throw NSError(domain:"PoseSpike",code:5,userInfo:[NSLocalizedDescriptionKey:"Provide both --marks and --image-points, or neither"])}
+    let imagePixels = try option("--image-points").map(parsePairs)
+    let imageNormalized = try option("--image-points-normalized").map(parsePairs)
+    guard imagePixels == nil || imageNormalized == nil else { throw NSError(domain:"PoseSpike",code:5,userInfo:[NSLocalizedDescriptionKey:"Choose either --image-points or --image-points-normalized"]) }
+    let image = imagePixels ?? imageNormalized
+    guard (room == nil) == (image == nil) else { throw NSError(domain:"PoseSpike",code:5,userInfo:[NSLocalizedDescriptionKey:"Provide --marks with one image-point flag, or omit both"])}
     let fov = Double(option("--fov",default:"60")!)!
     let target = option("--target",default:"127.0.0.1:9600")!.split(separator:":")
     guard target.count == 2, let port = UInt16(target[1]) else { throw NSError(domain:"PoseSpike",code:6,userInfo:[NSLocalizedDescriptionKey:"Invalid --target"])}
-    let capture = Capture(host:String(target[0]),port:port,room:room,image:image,fov:fov)
+    let capture = Capture(host:String(target[0]),port:port,room:room,image:image,imageNormalized:imageNormalized != nil,fov:fov)
     try capture.start(deviceName:option("--device"))
     RunLoop.main.run()
 } catch { print("Error: \(error)",to:&stderr); exit(1) }

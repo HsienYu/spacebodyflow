@@ -3,6 +3,26 @@ import cv2
 import numpy as np
 
 
+def normalized_image_points(image_points, image_size):
+    """Top-left origin, x right and y down, divided by the frame width/height."""
+    points = np.asarray(image_points, dtype=np.float64)
+    width, height = image_size
+    if points.shape != (4, 2) or width <= 0 or height <= 0 or not np.isfinite(points).all():
+        raise ValueError("four finite image points and positive frame size are required")
+    result = points / np.array([width, height])
+    if np.any(result < 0) or np.any(result > 1):
+        raise ValueError("image points must be inside the frame")
+    return result
+
+
+def pixel_image_points(normalized_points, image_size):
+    points = np.asarray(normalized_points, dtype=np.float64)
+    width, height = image_size
+    if points.shape != (4, 2) or width <= 0 or height <= 0 or not np.isfinite(points).all() or np.any(points < 0) or np.any(points > 1):
+        raise ValueError("four normalized points in 0..1 and positive frame size are required")
+    return points * np.array([width, height])
+
+
 def calibrate(image_points, room_points, image_size, fov_degrees=60.0):
     image = np.asarray(image_points, dtype=np.float64)
     room = np.asarray(room_points, dtype=np.float64)
