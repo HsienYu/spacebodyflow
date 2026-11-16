@@ -1,0 +1,18 @@
+Listening on 127.0.0.1:19600; Ctrl-C to stop
+Skipped datagram: malformed=1, wrong_version=0
+CSV: /home/uglycat/orca/workspaces/spacebodyflow/spacebodyflow-pose-spike/experiments/pose-spike/receiver/../runs/synthetic-20261116T231316Z/pose.csv
+
+recv_ns,frame,t_capture_ns,t_send_ns,source,space,joint_count,pelvis_x,pelvis_y,pelvis_z,left_wrist_x,left_wrist_y,left_wrist_z,right_wrist_x,right_wrist_y,right_wrist_z,left_ankle_x,left_ankle_y,left_ankle_z,right_ankle_x,right_ankle_y,right_ankle_z
+1794870796553055079,0,0,10000000,synthetic,room,1,0,1,0,,,,,,,,,,,,
+1794870796603283500,1,1000000000,1010000000,synthetic,room,1,1,1,0,,,,,,,,,,,,
+1794870796653535936,2,2000000000,2010000000,synthetic,room,1,2,1,0,,,,,,,,,,,,
+
+pose rate fps: 19.904 (budget >= 25) FAIL
+latency median ms: 10.000 (budget <= 40) PASS
+latency p95 ms: 10.000 (budget <= 60) PASS
+tracking loss %: 0.000 (budget < 5) PASS
+static jitter hips m: 0.816 (budget <= 0.03) FAIL
+static jitter left wrist m: N/A (budget <= 0.05)
+static jitter right wrist m: N/A (budget <= 0.05)
+room error: N/A (--marks file required)
+frame sequence gaps: 0 (diagnostic; source must send empty joints on tracking loss)

@@ -1,0 +1,14 @@
+   Compiling pose-receiver v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/spacebodyflow-pose-spike/experiments/pose-spike/receiver)
+    Finished `release` profile [optimized] target(s) in 0.41s
+     Running unittests src/main.rs (experiments/pose-spike/receiver/target/release/deps/pose_receiver-827a02550966107e)
+
+running 7 tests
+test tests::parses_v0 ... ok
+test tests::budget_boundaries ... ok
+test tests::skips_bad_and_wrong_version ... ok
+test tests::window_validation ... ok
+test tests::statistics ... ok
+test tests::rejects_hostile_values ... ok
+test tests::rate_loss_and_room_error ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
