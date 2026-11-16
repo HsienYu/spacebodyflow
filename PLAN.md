@@ -74,3 +74,9 @@ Every pose source sends one UDP datagram per frame to `127.0.0.1:9600` (configur
 - State: Empty scaffold (README, PLAN, tests/README, .gitignore) on studio, GitHub and the Mac.
 - Decisions: GitHub private as source of truth plus direct push to the Mac checkout (`updateInstead`), because non-interactive `git fetch` on the Mac fails (keychain HTTPS credentials); the user chose this.
 - Next steps: Ask the user for the goal, hardware and stack; then choose a test framework and write the first manual protocol.
+
+### 2026-11-17 00:07 CET -- Claude Code (CTO seat, coordinator)
+- State: Spike phase started. Two Orca Codex workers (run `run_ef6250e033ca`): lattice-bench (`ctx_671487b7f295`, worktree `~/orca/workspaces/spacebodyflow/spacebodyflow-lattice-bench`) and pose-spike (`ctx_8d5912945fe9`, worktree `~/orca/workspaces/spacebodyflow/spacebodyflow-pose-spike`), both gpt-6-sol medium, both from main 994fab2. Rust 1.98.1 installed on the Mac (rustup also self-updated).
+- Decisions: Codex for both (general clear-spec work, Codex weekly 64% used, reset 2026-11-19 17:13 CET). Pose stream v0 and the lattice model were fixed in this plan before dispatch so both spikes share them.
+- Next steps: On each worker_done, verify (rerun tests in the worktree, review diff), run lattice-bench on the Mac over SSH, build the Swift and Rust parts on the Mac, then hand `run-mac.sh` to the user for the camera protocol.
+- Open questions: Whether Apple Vision 3D body pose is usable at 25+ fps on the M3 Max is unknown until the user runs it.
