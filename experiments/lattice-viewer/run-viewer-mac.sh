@@ -29,9 +29,9 @@ if ((live)); then
   "$pose/.venv/bin/python" -m pip install --disable-pip-version-check -r "$pose/mediapipe/requirements.txt"
   "$pose/mediapipe/get_model.sh"
   printf 'Starting MediaPipe on camera index %s to 127.0.0.1:9601...\n' "${device[1]:-0}"
-  "$pose/.venv/bin/python" "$pose/mediapipe/main.py" --target 127.0.0.1:9601 --skip-calibration "${device[@]}" &
+  "$pose/.venv/bin/python" "$pose/mediapipe/main.py" --target 127.0.0.1:9601 --skip-calibration ${device[@]+"${device[@]}"} &
   source_pid=$!
   viewer_args+=(--live)
 fi
 printf 'Starting lattice viewer...\n'
-"$here/target/release/lattice-viewer" "${viewer_args[@]}"
+"$here/target/release/lattice-viewer" ${viewer_args[@]+"${viewer_args[@]}"}
