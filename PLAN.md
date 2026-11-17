@@ -95,6 +95,7 @@ Reading:
 - [todo] Execute `tests/manual/pose-latency.md` on the Mac (user, at the Mac).
 - [done] lattice-viewer tooling (user approved 2026-11-17): windowed prototype, synthetic or live MediaPipe pose (port 9601), bounce/persist, sliders incl. rest-dot opacity and dot size, spacing switch, screenshot mode. Coordinator verified: 6 tests rerun, screenshots inspected on studio (Vulkan) and the Mac (Metal; 10 cm sim 0.48 ms, 5 cm sim 1.40 ms, 5 cm CPU render submit 8.3 ms), launcher fixed for macOS bash 3.2.
 - [todo] User tries lattice-viewer on the Mac (synthetic, then --live) and judges look, defaults and interactive fps, especially at 5 cm.
+- [todo] User decision pending: multi-camera sensing (2-3 RGB cameras, per-camera 2D pose, calibration with a ChArUco board, time alignment, triangulation to room space, sent as pose stream v0) as the stage-1 sensing path instead of monocular. Open questions to the user: camera models on hand (built-in, iPhone, OBSBOT; OBSBOT auto-tracking and zoom must be off), tripods or mounts, printing an A3+ ChArUco board, USB ports, and the performance lighting (bright, stage lights, or dark; dark favours IR-capable cameras or OAK-D Pro). RGB-D was discussed and not preferred for a 6 m volume on the Mac.
 - [todo] Findings and decisions: density ceiling, CPU vs GPU authoritative sim, pose path.
 
 ## Handoff Log
@@ -115,3 +116,9 @@ Reading:
 - Decisions: The viewer listens for pose stream v0 on port 9601 so it does not clash with the pose-spike receiver on 9600; it reuses the lattice-bench lib by path dependency rather than copying the sim; a screenshot mode lets the coordinator verify rendering without a display.
 - Next steps: On worker_done, rerun tests, inspect the screenshots, build and run on the Mac, hand the user the run commands.
 - Open questions: Default sensitivity and the camera-space anchor for MediaPipe's hip-centred landmarks will need the user's eye.
+
+### 2026-11-17 01:23 CET -- Claude Code (CTO seat, coordinator)
+- State: lattice-viewer is on the Mac and working (57 fps at 10 cm in the user's run); two coordinator fixes after the user's tries: launcher under macOS bash 3.2, and egui panel text (default_fonts feature, regression test). User has not yet reported preferred density/parameters, 5 cm fps or live-pose alignment.
+- Decisions: Recommended multi-camera RGB (2-3 cameras, triangulation) over monocular and over RGB-D for this project (6 m volume, Mac, one dancer, live); suggested IR-capable cameras if the performance is dark. The user is thinking it over (no decision).
+- Next steps: When the user decides, write the multi-camera spike spec (calibration tool, per-camera 2D pose, time alignment, triangulation, accuracy/jitter/bone-length/latency measurements) and dispatch it. Spike worktrees under ~/orca/workspaces/spacebodyflow/ (lattice-bench, pose-spike, lattice-viewer) are merged and can be removed once no follow-up is expected.
+- Open questions: Camera hardware, mounts, calibration board, performance lighting (see the pending decision above).
