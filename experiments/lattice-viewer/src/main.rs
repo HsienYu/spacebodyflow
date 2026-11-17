@@ -557,3 +557,16 @@ impl ApplicationHandler for App {
         }
     }
 }
+
+#[cfg(test)]
+mod ui_font_tests {
+    /// egui 0.37 ships no fonts unless the `default_fonts` feature is on; without
+    /// it every label renders as replacement boxes (seen on the Mac, 2026-11-17).
+    #[test]
+    fn panel_text_has_glyphs() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(egui::RawInput::default(), |_ui| {});
+        let ok = ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::proportional(14.0), "Mode Sensitivity 0.1 fps"));
+        assert!(ok, "egui has no glyphs for panel text; enable egui's default_fonts feature");
+    }
+}
