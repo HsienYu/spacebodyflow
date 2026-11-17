@@ -1,30 +1,31 @@
 # Lattice viewer worker report
 
-Outcome: succeeded as a time-boxed prototype spike. Commit: `1804dcecf11c6b6cc48e56bc834c8852980bed58` on `spike/lattice-viewer`. The worktree was clean after commit, and there was no push or merge.
+Outcome: succeeded as a time-boxed prototype spike on `spike/lattice-viewer`. The original spike commits are `1804dcecf11c6b6cc48e56bc834c8852980bed58` and `487a2b860bdde37c40e8668c8f3995d0ab7ef3a4`; the rest-dot visibility correction is the subsequent commit. No push or merge was made.
 
 ## Verification
 
 - `systemd-run --user --scope -p CPUQuota=600% cargo test --release --manifest-path experiments/lattice-viewer/Cargo.toml`
-- Complete output: `experiments/lattice-viewer/results/test-studio.txt` (committed).
-- Verbatim final line: `test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s`
-- Failures: none. The compiler warned that parsed `frame` and `t_send_ns` fields are currently unused.
-- `cargo fmt --check` passed. The shell launcher passed `bash -n`. `git diff --cached --check` passed before commit. The git hook scanned the commit and reported no leaks.
-- Lattice-bench was not modified, so its existing tests were not rerun for this spike.
+- Complete latest output: `experiments/lattice-viewer/results/test-studio.txt` (committed).
+- Final summary line and failures are in that file and in the worker_done report. The compile-time red check for the new opacity default was confirmed before implementing it; its temporary output was discarded after the green run.
+- `cargo fmt --check`, `bash -n run-viewer-mac.sh` and `git diff --check` passed. The git hook scanned commits and reported no leaks.
+- Lattice-bench was not modified, so its eight existing tests were not rerun for this correction.
 
-## Screenshots and measured performance
+## Screenshots
 
-The following exact commands produced the two committed 1600 × 900 PNGs after 180 steps, or 3 seconds of simulated motion, at 10 cm spacing (226,981 dots):
+These exact commands, from the repository root under the studio 600% CPU quota, produced the four committed 1600 × 900 PNGs after 180 steps (3 seconds of simulated motion):
 
 ```sh
 systemd-run --user --scope -p CPUQuota=600% experiments/lattice-viewer/target/release/lattice-viewer --screenshot experiments/lattice-viewer/results/bounce-10cm.png --frames 180 --spacing 0.1 --mode bounce
 systemd-run --user --scope -p CPUQuota=600% experiments/lattice-viewer/target/release/lattice-viewer --screenshot experiments/lattice-viewer/results/persist-10cm.png --frames 180 --spacing 0.1 --mode persist
+systemd-run --user --scope -p CPUQuota=600% experiments/lattice-viewer/target/release/lattice-viewer --screenshot experiments/lattice-viewer/results/bounce-20cm.png --frames 180 --spacing 0.2 --mode bounce
+systemd-run --user --scope -p CPUQuota=600% experiments/lattice-viewer/target/release/lattice-viewer --screenshot experiments/lattice-viewer/results/bounce-5cm.png --frames 180 --spacing 0.05 --mode bounce
 ```
 
-On the studio AMD Radeon 8060S Vulkan adapter under the 600% CPU quota: bounce mean simulation step 0.513 ms, CPU render submission 1.378 ms, maximum displacement 1.391 m, total wall 0.226 s; persist 0.458 ms, 1.354 ms, 2.411 m, 0.214 s. The CPU render number does not include GPU completion or PNG readback. Full logs: `results/screenshot-bounce.txt` and `results/screenshot-persist.txt`.
+The offscreen renderer selected AMD Radeon 8060S (RADV Vulkan). For 10 cm bounce/persist respectively, mean simulation step was 0.829/0.591 ms and CPU render submission 2.711/1.322 ms. At 20 cm bounce these were 0.114/0.653 ms; at 5 cm bounce, 2.865/7.913 ms. The screen default rest opacity is 0.10 at 10 cm, 0.20 at 20 cm, 0.0316 at 7.5 cm and 0.00625 at 5 cm, with dot-size multiplier 1.0. The density scaling keeps the 5 cm volume from turning into solid blue fog. The shader gives near dots a little more size and brightness, while displaced dots remain warmer and brighter. Stable screen-space jitter and distance fade reduce projected-grid moire without moving the simulated dots; residual interference remains at 5 cm.
 
-The five-second interactive studio Wayland run reached 59.3–59.7 fps with 0.43–1.15 ms simulation work and 0.37–0.68 ms render submission per displayed frame at 10 cm; see `results/interactive-wayland-studio.txt`. A synthetic 60-packet camera-space UDP sender reached 28.8–29.7 accepted pose packets/s; see `results/live-udp-studio.txt`. The run used a five-second timeout, so exit 124 is expected. The invisible `DISPLAY=:99` Xvfb server had no Vulkan presentation adapter; see `results/interactive-studio.txt`.
+An interactive five-second studio Wayland run at 10 cm reached 59.3–59.7 fps before this shader change (`results/interactive-wayland-studio.txt`). The corrected 5 cm window path ran for seven seconds on Wayland at 59.7–60.0 fps, with 2.86–3.47 ms simulation work and 4.02–4.49 ms CPU render submission per displayed frame (`results/interactive-5cm-studio.txt`). These render numbers exclude GPU completion. The invisible Xvfb display could not provide a Vulkan presentation adapter.
 
-## Mac commands
+## Mac and open checks
 
 From the repository root in the Mac's own Terminal:
 
@@ -33,8 +34,4 @@ From the repository root in the Mac's own Terminal:
 ./experiments/lattice-viewer/run-viewer-mac.sh --live --device 0
 ```
 
-The second command starts the existing MediaPipe source with `--target 127.0.0.1:9601 --skip-calibration --device 0` and stops it when the viewer exits. Camera indices can change; the user should select the current index.
-
-## Scope, limits and follow-up
-
-Only `experiments/lattice-viewer/**` changed. `lattice-bench`, `pose-spike`, `PLAN.md`, `experiments/README.md` and `tests/manual/` were untouched. The screenshot uses the same 3D world pipeline but omits the egui control overlay. The live path was checked with synthetic joint datagrams, not the Mac camera. A person still needs to verify mouse and trackpad controls, Metal rendering, MediaPipe camera permission, real live-pose alignment and actual M3 Max frame times. The high default sensitivity is for visible motion in this spike, not a calibrated physical model; the resulting maximum displacement exceeded a metre. The coordinator can add the findings and spike-register status to its own `PLAN.md` and `experiments/README.md`.
+Only `experiments/lattice-viewer/**` changed. Mac Metal rendering, real MediaPipe camera alignment, and hands-on mouse and trackpad controls still need user verification. The coordinator can update its own `PLAN.md` and `experiments/README.md` from these findings.

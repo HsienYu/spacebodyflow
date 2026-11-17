@@ -12,7 +12,28 @@ struct CameraUniform {
     matrix: [[f32; 4]; 4],
     viewport: [f32; 2],
     pad: [f32; 2],
+    dot_style: [f32; 4],
 }
+pub const DEFAULT_DOT_SIZE: f32 = 1.0;
+
+pub fn default_rest_opacity(spacing: f32) -> f32 {
+    (0.1 * (spacing / 0.1).powi(4)).min(0.2)
+}
+
+#[derive(Clone, Copy)]
+pub struct DotStyle {
+    pub rest_opacity: f32,
+    pub dot_size: f32,
+}
+impl DotStyle {
+    pub fn for_spacing(spacing: f32) -> Self {
+        Self {
+            rest_opacity: default_rest_opacity(spacing),
+            dot_size: DEFAULT_DOT_SIZE,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct Line {
@@ -44,7 +65,7 @@ impl Camera {
             + Vec3::from_array(self.pan)
             + self.distance * Vec3::new(sy * cp, sp, cy * cp)
     }
-    fn uniform(&self, w: u32, h: u32) -> CameraUniform {
+    fn uniform(&self, w: u32, h: u32, style: DotStyle) -> CameraUniform {
         let target = Vec3::new(3.0, 3.0, 3.0) + Vec3::from_array(self.pan);
         let view = Mat4::look_at_rh(self.eye(), target, Vec3::Y);
         let proj = Mat4::perspective_rh(
@@ -57,6 +78,7 @@ impl Camera {
             matrix: (proj * view).to_cols_array_2d(),
             viewport: [w as f32, h as f32],
             pad: [0.0; 2],
+            dot_style: [style.rest_opacity, style.dot_size, 0.0, 0.0],
         }
     }
 }
@@ -315,6 +337,7 @@ impl Renderer {
         dots: &[Dot],
         caps: &[Capsule],
         camera: Camera,
+        style: DotStyle,
         mut egui: Option<(
             &mut egui_wgpu::Renderer,
             &[egui::ClippedPrimitive],
@@ -326,7 +349,7 @@ impl Renderer {
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
-            bytemuck::bytes_of(&camera.uniform(self.width, self.height)),
+            bytemuck::bytes_of(&camera.uniform(self.width, self.height, style)),
         );
         let lines = scene_lines(caps);
         let line_buf = self
@@ -408,6 +431,7 @@ impl Renderer {
         dots: &[Dot],
         caps: &[Capsule],
         camera: Camera,
+        style: DotStyle,
     ) -> Result<f64, String> {
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screenshot"),
@@ -424,7 +448,7 @@ impl Renderer {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
-        let ms = self.draw(&view, dots, caps, camera, None);
+        let ms = self.draw(&view, dots, caps, camera, style, None);
         let padded = ((self.width * 4 + 255) / 256) * 256;
         let bytes = (padded * self.height) as u64;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -551,4 +575,16 @@ fn scene_lines(caps: &[Capsule]) -> Vec<Line> {
         );
     }
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rest_opacity_scales_with_lattice_density() {
+        assert!((default_rest_opacity(0.1) - 0.1).abs() < 1e-6);
+        assert!((default_rest_opacity(0.05) - 0.00625).abs() < 1e-6);
+        assert!((default_rest_opacity(0.2) - 0.2).abs() < 1e-6);
+    }
 }

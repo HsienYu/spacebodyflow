@@ -4,7 +4,7 @@ mod sim;
 use clap::Parser;
 use lattice_bench::{Capsule, dancer};
 use pose::{Placement, PoseTracker};
-use render::{Camera, Renderer};
+use render::{Camera, DotStyle, Renderer};
 use sim::Simulation;
 use std::net::UdpSocket;
 use std::path::PathBuf;
@@ -32,6 +32,10 @@ struct Args {
     #[arg(long, default_value_t = 9601)]
     pose_port: u16,
     #[arg(long)]
+    rest_opacity: Option<f32>,
+    #[arg(long, default_value_t = render::DEFAULT_DOT_SIZE)]
+    dot_size: f32,
+    #[arg(long)]
     live: bool,
 }
 fn main() -> Result<(), String> {
@@ -45,6 +49,18 @@ fn main() -> Result<(), String> {
     if args.mode != "bounce" && args.mode != "persist" {
         return Err("mode must be bounce or persist".into());
     }
+    let mut style = DotStyle::for_spacing(args.spacing);
+    let auto_opacity = args.rest_opacity.is_none();
+    if let Some(opacity) = args.rest_opacity {
+        style.rest_opacity = opacity;
+    }
+    if !style.rest_opacity.is_finite() || !(0.0..=0.2).contains(&style.rest_opacity) {
+        return Err("rest opacity must be between 0 and 0.2".into());
+    }
+    if !args.dot_size.is_finite() || !(0.4..=2.5).contains(&args.dot_size) {
+        return Err("dot size must be between 0.4 and 2.5".into());
+    }
+    style.dot_size = args.dot_size;
     let mut sim = Simulation::new(args.spacing);
     sim.params.mode = if args.mode == "persist" { 1 } else { 0 };
     let camera = Camera {
@@ -63,19 +79,21 @@ fn main() -> Result<(), String> {
         }
         let caps = dancer(sim.time);
         let mut renderer = pollster::block_on(Renderer::new(1600, 900, &sim.dots, None))?;
-        let render_ms = renderer.screenshot(&path, &sim.dots, &caps, camera)?;
+        let render_ms = renderer.screenshot(&path, &sim.dots, &caps, camera, style)?;
         let max_displacement = sim
             .dots
             .iter()
             .map(|d| ((0..3).map(|i| (d.pos[i] - d.rest[i]).powi(2)).sum::<f32>()).sqrt())
             .fold(0.0f32, f32::max);
         println!(
-            "screenshot={} mode={} spacing={:.3} dots={} steps={} mean_sim_ms={:.3} render_submit_ms={:.3} max_displacement_m={:.3} total_wall_s={:.3}",
+            "screenshot={} mode={} spacing={:.3} dots={} steps={} rest_opacity={:.4} dot_size={:.2} mean_sim_ms={:.3} render_submit_ms={:.3} max_displacement_m={:.3} total_wall_s={:.3}",
             path.display(),
             args.mode,
             args.spacing,
             sim.dots.len(),
             args.frames,
+            style.rest_opacity,
+            style.dot_size,
             total / args.frames.max(1) as f64,
             render_ms,
             max_displacement,
@@ -105,7 +123,7 @@ fn main() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let mut app = App::new(sim, camera, rx);
+    let mut app = App::new(sim, camera, rx, style, auto_opacity);
     app.live = args.live;
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
 }
@@ -125,6 +143,8 @@ struct App {
     live: bool,
     paused: bool,
     radius_scale: f32,
+    dot_style: DotStyle,
+    auto_opacity: bool,
     last_frame: Instant,
     accum: f32,
     synthetic_caps: Vec<Capsule>,
@@ -138,7 +158,13 @@ struct App {
     last_cursor: Option<(f64, f64)>,
 }
 impl App {
-    fn new(sim: Simulation, camera: Camera, pose_rx: mpsc::Receiver<(Vec<u8>, Instant)>) -> Self {
+    fn new(
+        sim: Simulation,
+        camera: Camera,
+        pose_rx: mpsc::Receiver<(Vec<u8>, Instant)>,
+        dot_style: DotStyle,
+        auto_opacity: bool,
+    ) -> Self {
         Self {
             sim,
             camera,
@@ -155,6 +181,8 @@ impl App {
             live: false,
             paused: false,
             radius_scale: 1.0,
+            dot_style,
+            auto_opacity,
             last_frame: Instant::now(),
             accum: 0.0,
             synthetic_caps: vec![],
@@ -247,6 +275,18 @@ impl App {
                     ui.add(
                         egui::Slider::new(&mut self.radius_scale, 0.25..=2.0).text("Radius scale"),
                     );
+                    if ui
+                        .add(
+                            egui::Slider::new(&mut self.dot_style.rest_opacity, 0.0..=0.2)
+                                .text("Rest dot opacity"),
+                        )
+                        .changed()
+                    {
+                        self.auto_opacity = false;
+                    }
+                    ui.add(
+                        egui::Slider::new(&mut self.dot_style.dot_size, 0.4..=2.5).text("Dot size"),
+                    );
                     egui::ComboBox::from_label("Spacing")
                         .selected_text(format!("{} cm", self.sim.spacing * 100.0))
                         .show_ui(ui, |ui| {
@@ -259,6 +299,10 @@ impl App {
                                     .clicked()
                                 {
                                     self.sim.rebuild(s);
+                                    if self.auto_opacity {
+                                        self.dot_style.rest_opacity =
+                                            render::default_rest_opacity(s);
+                                    }
                                 }
                             }
                         });
@@ -353,6 +397,7 @@ impl App {
                     &self.sim.dots,
                     caps,
                     self.camera,
+                    self.dot_style,
                     Some((ui, &primitives, &screen)),
                 ) as f32;
                 renderer.queue.present(frame);
