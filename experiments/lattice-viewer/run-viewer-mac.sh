@@ -36,8 +36,29 @@ if ((live)); then
   fi
   "$pose/mediapipe/get_model.sh"
   printf 'Starting MediaPipe on camera index %s to 127.0.0.1:9601...\n' "${device[1]:-0}"
-  "$pose/.venv/bin/python" "$pose/mediapipe/main.py" --target 127.0.0.1:9601 --skip-calibration ${device[@]+"${device[@]}"} &
+  mkdir -p "$pose/runs"
+  source_log="$pose/runs/viewer-live-$(date +%Y%m%dT%H%M%S).log"
+  "$pose/.venv/bin/python" -u "$pose/mediapipe/main.py" --target 127.0.0.1:9601 --skip-calibration ${device[@]+"${device[@]}"} > "$source_log" 2>&1 &
   source_pid=$!
+  # Wait until MediaPipe reports it is streaming, or fail loudly: the viewer's
+  # once-a-second log would otherwise bury a camera error.
+  for _ in $(seq 1 40); do
+    if grep -q '^Streaming pose' "$source_log" 2>/dev/null; then break; fi
+    if ! kill -0 "$source_pid" 2>/dev/null; then
+      wait "$source_pid" 2>/dev/null || true; source_pid=""
+      printf '\nMediaPipe stopped before streaming. Last lines of %s:\n' "$source_log" >&2
+      tail -n 15 "$source_log" >&2
+      printf '\nTry another camera: %s/run-mac.sh mediapipe --list-devices, then --device N.\n' "$pose" >&2
+      exit 1
+    fi
+    sleep 0.5
+  done
+  if ! grep -q '^Streaming pose' "$source_log" 2>/dev/null; then
+    printf 'MediaPipe has not started streaming after 20 s; see %s\n' "$source_log" >&2
+    exit 1
+  fi
+  grep '^Streaming pose' "$source_log"
+  printf 'MediaPipe log: %s\n' "$source_log"
   viewer_args+=(--live)
 fi
 printf 'Starting lattice viewer...\n'

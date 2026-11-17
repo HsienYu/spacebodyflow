@@ -161,6 +161,8 @@ def main():
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     options = vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(Path(__file__).with_name('pose_landmarker_full.task'))), running_mode=vision.RunningMode.VIDEO, num_poses=1)
     with vision.PoseLandmarker.create_from_options(options) as landmarker:
+        source_name = str(args.video) if args.video else f'camera index {args.device}'
+        print(f'Streaming pose from {source_name} ({frame.shape[1]}x{frame.shape[0]}) to {host}:{port}', flush=True)
         frame_no = 0; last_ms = -1; start = time.monotonic()
         try:
             while ok:
