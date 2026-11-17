@@ -93,7 +93,8 @@ Reading:
 - [done] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max (findings above; tests 8 passed, rerun by coordinator).
 - [done] pose-spike tooling: MediaPipe and Apple Vision 3D sources sending pose stream v0, floor calibration (reusable normalized points), receiver with summarize; receiver 7 and calibration 6 tests rerun by coordinator; Swift builds on the Mac; Mac venv, model hash and receiver pre-installed. Note: apple-vision stamps t_capture_ns at frame arrival, not the camera presentation time, so its processing latency excludes capture-pipeline delay.
 - [todo] Execute `tests/manual/pose-latency.md` on the Mac (user, at the Mac).
-- [todo] lattice-viewer (user approved 2026-11-17): windowed prototype on the Mac, synthetic or live MediaPipe pose, bounce/persist with live parameter sliders, spacing switch, frame timings.
+- [done] lattice-viewer tooling (user approved 2026-11-17): windowed prototype, synthetic or live MediaPipe pose (port 9601), bounce/persist, sliders incl. rest-dot opacity and dot size, spacing switch, screenshot mode. Coordinator verified: 6 tests rerun, screenshots inspected on studio (Vulkan) and the Mac (Metal; 10 cm sim 0.48 ms, 5 cm sim 1.40 ms, 5 cm CPU render submit 8.3 ms), launcher fixed for macOS bash 3.2.
+- [todo] User tries lattice-viewer on the Mac (synthetic, then --live) and judges look, defaults and interactive fps, especially at 5 cm.
 - [todo] Findings and decisions: density ceiling, CPU vs GPU authoritative sim, pose path.
 
 ## Handoff Log
