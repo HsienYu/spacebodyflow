@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+pose="$here/../pose-spike"
+live=0
+device=()
+viewer_args=()
+while (($#)); do
+  case "$1" in
+    --live) live=1; shift ;;
+    --device) [[ $# -ge 2 ]] || { echo '--device needs an index' >&2; exit 2; }; device=(--device "$2"); shift 2 ;;
+    *) viewer_args+=("$1"); shift ;;
+  esac
+done
+printf 'Building lattice viewer with Rust 1.98.1...\n'
+cargo build --release --manifest-path "$here/Cargo.toml"
+source_pid=""
+cleanup() {
+  if [[ -n "$source_pid" ]]; then
+    printf 'Stopping MediaPipe source (PID %s)...\n' "$source_pid"
+    kill "$source_pid" 2>/dev/null || true
+    wait "$source_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+if ((live)); then
+  printf 'Preparing existing MediaPipe source...\n'
+  if [[ ! -d "$pose/.venv" ]]; then /opt/homebrew/bin/python3.11 -m venv "$pose/.venv"; fi
+  "$pose/.venv/bin/python" -m pip install --disable-pip-version-check -r "$pose/mediapipe/requirements.txt"
+  "$pose/mediapipe/get_model.sh"
+  printf 'Starting MediaPipe on camera index %s to 127.0.0.1:9601...\n' "${device[1]:-0}"
+  "$pose/.venv/bin/python" "$pose/mediapipe/main.py" --target 127.0.0.1:9601 --skip-calibration "${device[@]}" &
+  source_pid=$!
+  viewer_args+=(--live)
+fi
+printf 'Starting lattice viewer...\n'
+"$here/target/release/lattice-viewer" "${viewer_args[@]}"

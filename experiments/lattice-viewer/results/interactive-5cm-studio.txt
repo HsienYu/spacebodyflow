@@ -1,0 +1,9 @@
+Running as unit: run-p1636850-i5817715.scope; invocation ID: eae386b00ecc41f19f9dd9aa6903271f
+Pose listener: 127.0.0.1:9601
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+frame fps=59.7 sim_ms=3.46 render_submit_ms=4.02 dots=1771561 pose_pps=0.0
+frame fps=59.9 sim_ms=3.47 render_submit_ms=4.35 dots=1771561 pose_pps=0.0
+frame fps=59.9 sim_ms=2.86 render_submit_ms=4.22 dots=1771561 pose_pps=0.0
+frame fps=60.0 sim_ms=3.17 render_submit_ms=4.49 dots=1771561 pose_pps=0.0
+frame fps=60.0 sim_ms=3.20 render_submit_ms=4.29 dots=1771561 pose_pps=0.0
+frame fps=59.9 sim_ms=2.99 render_submit_ms=4.18 dots=1771561 pose_pps=0.0
