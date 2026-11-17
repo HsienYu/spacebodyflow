@@ -13,7 +13,7 @@ while (($#)); do
   esac
 done
 printf 'Building lattice viewer with Rust 1.98.1...\n'
-cargo build --release --manifest-path "$here/Cargo.toml"
+cargo build --release --quiet --manifest-path "$here/Cargo.toml"
 source_pid=""
 cleanup() {
   if [[ -n "$source_pid" ]]; then
@@ -26,7 +26,14 @@ trap cleanup EXIT
 if ((live)); then
   printf 'Preparing existing MediaPipe source...\n'
   if [[ ! -d "$pose/.venv" ]]; then /opt/homebrew/bin/python3.11 -m venv "$pose/.venv"; fi
-  "$pose/.venv/bin/python" -m pip install --disable-pip-version-check -r "$pose/mediapipe/requirements.txt"
+  req="$pose/mediapipe/requirements.txt"
+  stamp="$pose/.venv/.requirements.sha256"
+  want="$(shasum -a 256 "$req" | cut -d' ' -f1)"
+  if [[ ! -f "$stamp" || "$(cat "$stamp")" != "$want" ]]; then
+    printf 'Installing Python requirements (first run or requirements changed)...\n'
+    "$pose/.venv/bin/python" -m pip install -q --disable-pip-version-check -r "$req"
+    printf '%s\n' "$want" > "$stamp"
+  fi
   "$pose/mediapipe/get_model.sh"
   printf 'Starting MediaPipe on camera index %s to 127.0.0.1:9601...\n' "${device[1]:-0}"
   "$pose/.venv/bin/python" "$pose/mediapipe/main.py" --target 127.0.0.1:9601 --skip-calibration ${device[@]+"${device[@]}"} &

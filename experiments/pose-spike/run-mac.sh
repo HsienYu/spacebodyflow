@@ -8,7 +8,14 @@ fi
 shift
 venv="$here/.venv"
 if [[ ! -d "$venv" ]]; then /opt/homebrew/bin/python3.11 -m venv "$venv"; fi
-"$venv/bin/python" -m pip install --disable-pip-version-check -r "$here/mediapipe/requirements.txt"
+req="$here/mediapipe/requirements.txt"
+stamp="$venv/.requirements.sha256"
+want="$(shasum -a 256 "$req" | cut -d' ' -f1)"
+if [[ ! -f "$stamp" || "$(cat "$stamp")" != "$want" ]]; then
+  printf 'Installing Python requirements (first run or requirements changed)...\n'
+  "$venv/bin/python" -m pip install -q --disable-pip-version-check -r "$req"
+  printf '%s\n' "$want" > "$stamp"
+fi
 "$here/mediapipe/get_model.sh"
 cargo build --release --manifest-path "$here/receiver/Cargo.toml"
 (cd "$here/apple-vision" && swift build -c release)

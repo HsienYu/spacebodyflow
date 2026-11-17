@@ -36,8 +36,10 @@ pub struct Joint {
 pub struct Packet {
     pub v: u32,
     pub source: String,
+    #[allow(dead_code)] // part of pose stream v0; the viewer does not use it yet
     pub frame: u64,
     pub t_capture_ns: u64,
+    #[allow(dead_code)] // part of pose stream v0; the viewer does not use it yet
     pub t_send_ns: u64,
     pub space: String,
     pub joints: Vec<Joint>,
