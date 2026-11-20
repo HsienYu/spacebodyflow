@@ -1,0 +1,23 @@
+Running as unit: run-p2601234-i11011174.scope; invocation ID: d85a5aaa44914252a303b5d407c1b371
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.19s
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 1 test
+test uncalibrated_source_gives_an_in_app_action ... FAILED
+
+failures:
+
+---- uncalibrated_source_gives_an_in_app_action stdout ----
+
+thread 'uncalibrated_source_gives_an_in_app_action' (2601314) panicked at crates/sbf-app/tests/sensing_e3.rs:79:5:
+assertion failed: s.message().contains("Camera not calibrated: press Calibrate")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    uncalibrated_source_gives_an_in_app_action
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 8 filtered out; finished in 2.02s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

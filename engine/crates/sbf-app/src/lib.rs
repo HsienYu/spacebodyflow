@@ -281,6 +281,100 @@ impl ViewCamera {
         }
     }
 }
+
+/// Route gestures through egui's view widget, after the toolbar has taken its space.
+pub fn draw_view_controls(ui: &mut egui::Ui, camera: &mut ViewCamera) -> egui::Rect {
+    ui.horizontal(|ui| {
+        for label in ["+", "-", "Front", "Top", "Side", "Perspective"] {
+            if ui.button(label).clicked() {
+                match label {
+                    "+" => camera.apply(ViewGesture::Zoom(1.0)),
+                    "-" => camera.apply(ViewGesture::Zoom(-1.0)),
+                    "Front" => {
+                        camera.yaw = 0.0;
+                        camera.pitch = 0.0;
+                    }
+                    "Top" => camera.pitch = 85.0,
+                    "Side" => {
+                        camera.yaw = 90.0;
+                        camera.pitch = 0.0;
+                    }
+                    _ => *camera = ViewCamera::default(),
+                }
+            }
+        }
+    });
+    ui.label("Mouse: drag orbit, right/middle/Option drag pan, wheel zoom. Trackpad: Shift+scroll orbit, Shift+Option+scroll pan, Shift+pinch zoom.");
+    let view = ui.available_rect_before_wrap();
+    let response = ui.interact(
+        view,
+        ui.scope_id().with("view-navigation"),
+        egui::Sense::click_and_drag(),
+    );
+    let (modifiers, line_y, point_scroll, smooth, zoom) = ui.ctx().input(|i| {
+        let mut line_y = 0.0;
+        let mut point_scroll = false;
+        for event in &i.events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                match unit {
+                    egui::MouseWheelUnit::Line => line_y += delta.y,
+                    egui::MouseWheelUnit::Point => point_scroll = true,
+                    egui::MouseWheelUnit::Page => {}
+                }
+            }
+        }
+        (
+            i.modifiers,
+            line_y,
+            point_scroll,
+            i.smooth_scroll_delta(),
+            i.zoom_delta(),
+        )
+    });
+    if response.dragged() {
+        let delta = response.drag_delta();
+        if delta != egui::Vec2::ZERO {
+            let pan = response.dragged_by(egui::PointerButton::Secondary)
+                || response.dragged_by(egui::PointerButton::Middle)
+                || modifiers.ctrl
+                || modifiers.alt;
+            camera.apply(if pan {
+                ViewGesture::Pan {
+                    dx: delta.x,
+                    dy: delta.y,
+                }
+            } else {
+                ViewGesture::Orbit {
+                    dx: delta.x,
+                    dy: delta.y,
+                }
+            });
+        }
+    }
+    if response.hovered() {
+        if line_y != 0.0 {
+            camera.apply(ViewGesture::Zoom(line_y));
+        }
+        if modifiers.shift && point_scroll && smooth != egui::Vec2::ZERO {
+            camera.apply(if modifiers.alt {
+                ViewGesture::Pan {
+                    dx: smooth.x,
+                    dy: smooth.y,
+                }
+            } else {
+                ViewGesture::Orbit {
+                    dx: smooth.x,
+                    dy: smooth.y,
+                }
+            });
+        }
+        if modifiers.shift && line_y == 0.0 && zoom.is_finite() && (zoom - 1.0).abs() > f32::EPSILON
+        {
+            camera.apply(ViewGesture::Pinch(zoom - 1.0));
+        }
+    }
+    view
+}
 pub fn snapshot_from_lattice(l: &Lattice, s: &Settings) -> Snapshot {
     Snapshot {
         volume_size_m: s.volume_size_m,

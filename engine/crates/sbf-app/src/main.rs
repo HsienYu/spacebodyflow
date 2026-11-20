@@ -2,8 +2,8 @@ mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
     AppState, ExportOptions, Format, Shuttle, TakeEntry, TransportAction, TransportKey,
-    ViewGesture, dancer_position_label, default_export_path, export_to_path, input_space_label,
-    key_action, list_takes, load_settings, packet_age_label, save_settings,
+    ViewGesture, dancer_position_label, default_export_path, draw_view_controls, export_to_path,
+    input_space_label, key_action, list_takes, load_settings, packet_age_label, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
     take_label,
 };
@@ -18,9 +18,9 @@ use std::{
 };
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::{Key, ModifiersState, NamedKey},
+    keyboard::{Key, NamedKey},
     window::{Window, WindowId},
 };
 
@@ -142,14 +142,16 @@ fn screenshot_app(
             ..Default::default()
         },
         |ui| {
-            egui::Panel::bottom("transport").min_size(150.0).show(ui, |ui| app.transport_bar(ui, Instant::now()));
-            egui::Panel::left("controls").default_size(280.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| app.panels(ui, Instant::now(), Some(expand)));
-            });
-            egui::CentralPanel::no_frame().show(ui, |ui| {
-                ui.horizontal(|ui| { for label in ["+", "-", "Front", "Top", "Side", "Perspective"] { let _ = ui.button(label); } });
-                ui.label("Drag orbit · right/middle or modifier drag pan · scroll orbit · Shift scroll pan · pinch zoom");
-            });
+            egui::Panel::bottom("transport")
+                .min_size(150.0)
+                .show(ui, |ui| app.transport_bar(ui, Instant::now()));
+            egui::Panel::left("controls")
+                .default_size(280.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical()
+                        .show(ui, |ui| app.panels(ui, Instant::now(), Some(expand)));
+                });
+            egui::CentralPanel::no_frame().show(ui, |ui| draw_view_controls(ui, &mut app.camera));
         },
     );
     let jobs = ctx.tessellate(output.shapes, 1.0);
@@ -403,10 +405,6 @@ struct App {
     sim_ratio: f32,
     behind: bool,
     dropped_since_stats: bool,
-    drag: Option<MouseButton>,
-    cursor: Option<(f64, f64)>,
-    view_rect: egui::Rect,
-    modifiers: ModifiersState,
 }
 impl App {
     fn new(state: AppState) -> Self {
@@ -475,10 +473,6 @@ impl App {
             sim_ratio: 1.0,
             behind: false,
             dropped_since_stats: false,
-            drag: None,
-            cursor: None,
-            view_rect: egui::Rect::NOTHING,
-            modifiers: ModifiersState::empty(),
         }
     }
     fn persist(&mut self) {
@@ -591,22 +585,6 @@ impl App {
             }
         } else {
             self.status = "sensing/run-mac.sh is unavailable; set SBF_ROOT".into();
-        }
-    }
-    fn view_button(&mut self, label: &str) {
-        match label {
-            "+" => self.camera.apply(ViewGesture::Zoom(1.0)),
-            "-" => self.camera.apply(ViewGesture::Zoom(-1.0)),
-            "Front" => {
-                self.camera.yaw = 0.0;
-                self.camera.pitch = 0.0;
-            }
-            "Top" => self.camera.pitch = 85.0,
-            "Side" => {
-                self.camera.yaw = 90.0;
-                self.camera.pitch = 0.0;
-            }
-            _ => self.camera = Camera::default(),
         }
     }
     fn transport_bar(&mut self, ui: &mut egui::Ui, now: Instant) {
@@ -970,19 +948,15 @@ impl App {
         let input = self.egui_state.as_mut().unwrap().take_egui_input(&window);
         let ctx = self.egui_ctx.clone();
         let mut output = ctx.run_ui(input, |ui| {
-            egui::Panel::bottom("transport").min_size(150.0).show(ui, |ui| self.transport_bar(ui, now));
-            egui::Panel::left("controls").default_size(280.0).show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.panels(ui, now, None));
-            });
-            egui::CentralPanel::no_frame().show(ui, |ui| {
-                self.view_rect = ui.available_rect_before_wrap();
-                ui.horizontal(|ui| {
-                    for label in ["+", "-", "Front", "Top", "Side", "Perspective"] {
-                        if ui.button(label).clicked() { self.view_button(label); }
-                    }
+            egui::Panel::bottom("transport")
+                .min_size(150.0)
+                .show(ui, |ui| self.transport_bar(ui, now));
+            egui::Panel::left("controls")
+                .default_size(280.0)
+                .show(ui, |ui| {
+                    egui::ScrollArea::vertical().show(ui, |ui| self.panels(ui, now, None));
                 });
-                ui.label("Drag orbit · right/middle or modifier drag pan · scroll orbit · Shift scroll pan · pinch zoom");
-            });
+            egui::CentralPanel::no_frame().show(ui, |ui| draw_view_controls(ui, &mut self.camera));
         });
         self.egui_state
             .as_mut()
@@ -1292,23 +1266,6 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),
-            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
-            WindowEvent::CursorMoved { position, .. } => {
-                if let (Some(button), Some((x, y))) = (self.drag, self.cursor) {
-                    let dx = (position.x - x) as f32;
-                    let dy = (position.y - y) as f32;
-                    let pan = button == MouseButton::Right
-                        || button == MouseButton::Middle
-                        || self.modifiers.control_key()
-                        || self.modifiers.alt_key();
-                    self.camera.apply(if pan {
-                        ViewGesture::Pan { dx, dy }
-                    } else {
-                        ViewGesture::Orbit { dx, dy }
-                    });
-                }
-                self.cursor = Some((position.x, position.y));
-            }
             _ if response.consumed => {}
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if self.egui_ctx.egui_wants_keyboard_input() {
@@ -1352,52 +1309,6 @@ impl ApplicationHandler for App {
                     if let Some(g) = gesture {
                         self.camera.apply(g);
                     }
-                }
-            }
-            WindowEvent::MouseInput { state, button, .. } => {
-                let in_view = self.cursor.is_some_and(|(x, y)| {
-                    self.view_rect.contains(egui::pos2(
-                        (x / window.scale_factor()) as f32,
-                        (y / window.scale_factor()) as f32,
-                    ))
-                });
-                self.drag = if *state == ElementState::Pressed && in_view {
-                    Some(*button)
-                } else {
-                    None
-                };
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let in_view = self.cursor.is_some_and(|(x, y)| {
-                    self.view_rect.contains(egui::pos2(
-                        (x / window.scale_factor()) as f32,
-                        (y / window.scale_factor()) as f32,
-                    ))
-                });
-                if in_view {
-                    match delta {
-                        MouseScrollDelta::LineDelta(_, y) => {
-                            self.camera.apply(ViewGesture::Zoom(*y))
-                        }
-                        MouseScrollDelta::PixelDelta(p) => {
-                            self.camera.apply(ViewGesture::TrackpadScroll {
-                                dx: p.x as f32,
-                                dy: p.y as f32,
-                                shift: self.modifiers.shift_key(),
-                            })
-                        }
-                    }
-                }
-            }
-            WindowEvent::PinchGesture { delta, .. } => {
-                let in_view = self.cursor.is_some_and(|(x, y)| {
-                    self.view_rect.contains(egui::pos2(
-                        (x / window.scale_factor()) as f32,
-                        (y / window.scale_factor()) as f32,
-                    ))
-                });
-                if in_view && delta.is_finite() {
-                    self.camera.apply(ViewGesture::Pinch(*delta as f32));
                 }
             }
             _ => {}

@@ -327,7 +327,11 @@ impl SensingSupervisor {
         if let Ok(Some(exit)) = status {
             if self.phase != SourcePhase::Error {
                 self.phase = SourcePhase::Error;
-                self.message = format!("Sensing exited {exit}; {tail}");
+                self.message = if tail.contains("no calibration for") {
+                    "Camera not calibrated: press Calibrate".into()
+                } else {
+                    format!("Sensing exited {exit}; {tail}")
+                };
             }
             self.stop_process();
         } else if let Err(e) = status {

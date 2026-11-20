@@ -71,6 +71,21 @@ fn failure_and_same_camera_guard() {
 }
 
 #[test]
+fn uncalibrated_source_gives_an_in_app_action() {
+    let root = fixture(
+        "echo 'no calibration for FaceTime Camera; run with --calibrate first' >&2; exit 2",
+    );
+    let mut s = SensingSupervisor::new(root).unwrap();
+    s.start("A", "B", "127.0.0.1:9600").unwrap();
+    await_phase(&mut s, SourcePhase::Error, Duration::from_secs(3));
+    assert!(
+        s.message()
+            .contains("Camera not calibrated: press Calibrate")
+    );
+    assert!(s.log_tail().contains("no calibration for"));
+}
+
+#[test]
 fn missing_marks_can_be_copied_once() {
     let root = fixture("echo 'camera A RMS: 1.0'; echo 'camera B RMS: 1.2'; exit 0");
     fs::write(root.join("sensing/marks-example.json"), "{}\n").unwrap();
