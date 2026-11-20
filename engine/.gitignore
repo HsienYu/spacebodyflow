@@ -1,1 +1,5 @@
 target/
+takes/
+exports/
+logs/
+settings.json
