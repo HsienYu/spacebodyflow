@@ -1,3 +1,7 @@
+# Historical initial X1 report
+
+This records the first worker dispatch. The current smooth-default implementation and verification are in `smooth-followup.md`.
+
 # X1 export worker report
 
 Outcome: implementation complete, tested and benchmarked under `CPUQuota=300%` with `CARGO_BUILD_JOBS=4` on studio.

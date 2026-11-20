@@ -1,6 +1,5 @@
-Running as unit: run-p2020600-i10445789.scope; invocation ID: 477090872fb34e42b3d21f9dc74eba27
-   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+Running as unit: run-p2116620-i10551816.scope; invocation ID: 47f980f3eed24e5b8ce49d80a31c7f44
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s
      Running unittests src/lib.rs (target/debug/deps/sbf_export-f49eed285f3ed49f)
 
 running 0 tests
@@ -9,17 +8,19 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
      Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
 
-running 8 tests
-test no_surface_for_too_small_effective_radius ... ok
+running 10 tests
 test glb_header_chunks_and_accessors ... ok
+test no_surface_for_too_small_effective_radius ... ok
 test ply_binary_round_trip ... ok
+test smooth_default_sphere_has_analytic_volume_and_boundary_closure ... ok
 test stl_cubes_are_mm_and_twelve_triangles_each ... ok
 test surface_single_dot_radius_and_boundary ... ok
+test blocky_style_remains_available_and_cell_size_is_reported ... ok
 test validation_and_empty_selection ... ok
 test surface_sphere_volume_is_reasonable ... ok
 test large_snapshot_streams_without_unbounded_geometry ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.81s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.65s
 
    Doc-tests sbf_export
 

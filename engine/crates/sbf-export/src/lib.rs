@@ -107,21 +107,30 @@ impl Default for CubeOptions {
 pub struct SurfaceOptions {
     pub radius_m: Option<f32>,
     pub iso_level: f32,
+    pub style: SurfaceStyle,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SurfaceStyle {
+    #[default]
+    Smooth,
+    Blocky,
 }
 impl Default for SurfaceOptions {
     fn default() -> Self {
         Self {
             radius_m: None,
             iso_level: 0.0,
+            style: SurfaceStyle::Smooth,
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ExportCounts {
     pub dots: usize,
     pub vertices: usize,
     pub triangles: usize,
+    pub grid_cell_size_m: Option<f32>,
 }
 
 struct Selected<'a> {
@@ -202,6 +211,7 @@ pub fn export_ply(
         dots: selected.count,
         vertices: selected.count,
         triangles: 0,
+        grid_cell_size_m: None,
     })
 }
 
@@ -269,6 +279,7 @@ pub fn export_glb(
         dots: selected.count,
         vertices: selected.count,
         triangles: 0,
+        grid_cell_size_m: None,
     })
 }
 
@@ -362,6 +373,7 @@ pub fn export_stl_cubes(
         dots: selected.count,
         vertices: triangles * 3,
         triangles,
+        grid_cell_size_m: None,
     })
 }
 
@@ -442,9 +454,208 @@ impl MapWithIndex for [usize; 3] {
     }
 }
 
-/// Extracts the boundary of a padded, thresholded scalar grid as two triangles
-/// per exposed cell face. This cubical isosurface preserves closed manifold
-/// topology and outward normals, while intentionally retaining a stepped look.
+const TETRAHEDRA: [[usize; 4]; 6] = [
+    [0, 1, 3, 7],
+    [0, 3, 2, 7],
+    [0, 2, 6, 7],
+    [0, 6, 4, 7],
+    [0, 4, 5, 7],
+    [0, 5, 1, 7],
+];
+
+struct ScalarGrid {
+    origin: [f32; 3],
+    step: f32,
+    dims: [usize; 3],
+    values: Vec<f32>,
+}
+impl ScalarGrid {
+    fn index(&self, p: [usize; 3]) -> usize {
+        (p[0] * self.dims[1] + p[1]) * self.dims[2] + p[2]
+    }
+    fn point(&self, id: usize) -> [f32; 3] {
+        let z = id % self.dims[2];
+        let y = (id / self.dims[2]) % self.dims[1];
+        let x = id / (self.dims[1] * self.dims[2]);
+        [x, y, z].map_with_index(|v, a| self.origin[a] + v as f32 * self.step)
+    }
+    fn edge_point_mm(&self, a: usize, b: usize) -> [f32; 3] {
+        // Canonical endpoint order gives byte-identical vertices wherever an
+        // edge is shared by tetrahedra or neighbouring grid cells.
+        let (a, b) = if a < b { (a, b) } else { (b, a) };
+        let va = self.values[a] as f64;
+        let vb = self.values[b] as f64;
+        let t = va / (va - vb);
+        let pa = self.point(a);
+        let pb = self.point(b);
+        std::array::from_fn(|axis| {
+            ((pa[axis] as f64 + t * (pb[axis] - pa[axis]) as f64) * 1000.0) as f32
+        })
+    }
+}
+
+fn oriented_smooth_triangle(points: [[f32; 3]; 3], toward_outside: [f32; 3]) -> [[f32; 3]; 3] {
+    let [a, b, c] = points;
+    let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ];
+    let dot = (0..3)
+        .map(|axis| n[axis] * toward_outside[axis])
+        .sum::<f32>();
+    if dot >= 0.0 { [a, b, c] } else { [a, c, b] }
+}
+
+fn smooth_surface(
+    selected: &Selected<'_>,
+    effective: f32,
+    origin: [f32; 3],
+    step: f32,
+    dims: [usize; 3],
+    cells: usize,
+    writer: &mut impl Write,
+) -> Result<ExportCounts, ExportError> {
+    let mut grid = ScalarGrid {
+        origin,
+        step,
+        dims,
+        values: vec![-2.0 * step; cells],
+    };
+    let reach = effective + 2.0 * step;
+    let reach2 = reach * reach;
+    let bias = step * 0.0001; // Keeps exact grid/iso coincidences off a tetrahedron vertex.
+    for i in selected.indices() {
+        let p = selected.snapshot.position[i];
+        let lo: [usize; 3] = std::array::from_fn(|a| {
+            (((p[a] - reach - origin[a]) / step).ceil().max(0.0) as usize).min(dims[a] - 1)
+        });
+        let hi: [usize; 3] = std::array::from_fn(|a| {
+            (((p[a] + reach - origin[a]) / step).floor().max(0.0) as usize).min(dims[a] - 1)
+        });
+        for x in lo[0]..=hi[0] {
+            let dx = origin[0] + x as f32 * step - p[0];
+            let dx2 = dx * dx;
+            if dx2 > reach2 {
+                continue;
+            }
+            for y in lo[1]..=hi[1] {
+                let dy = origin[1] + y as f32 * step - p[1];
+                let dxy2 = dx2 + dy * dy;
+                if dxy2 > reach2 {
+                    continue;
+                }
+                for z in lo[2]..=hi[2] {
+                    let dz = origin[2] + z as f32 * step - p[2];
+                    let distance2 = dxy2 + dz * dz;
+                    if distance2 > reach2 {
+                        continue;
+                    }
+                    let q = [x, y, z];
+                    let distance = distance2.sqrt();
+                    let id = grid.index(q);
+                    grid.values[id] = grid.values[id].max(effective - distance + bias);
+                }
+            }
+        }
+    }
+    let mut triangles: Vec<[[f32; 3]; 3]> = Vec::new();
+    for x in 0..dims[0] - 1 {
+        for y in 0..dims[1] - 1 {
+            for z in 0..dims[2] - 1 {
+                let base = [x, y, z];
+                let ids: [usize; 8] = std::array::from_fn(|corner| {
+                    grid.index([
+                        base[0] + (corner & 1),
+                        base[1] + ((corner >> 1) & 1),
+                        base[2] + ((corner >> 2) & 1),
+                    ])
+                });
+                if ids.iter().all(|&id| grid.values[id] > 0.0)
+                    || ids.iter().all(|&id| grid.values[id] <= 0.0)
+                {
+                    continue;
+                }
+                for tet in TETRAHEDRA {
+                    let inside: Vec<usize> = tet
+                        .iter()
+                        .copied()
+                        .filter(|&corner| grid.values[ids[corner]] > 0.0)
+                        .collect();
+                    if inside.is_empty() || inside.len() == 4 {
+                        continue;
+                    }
+                    let outside: Vec<usize> = tet
+                        .iter()
+                        .copied()
+                        .filter(|&corner| grid.values[ids[corner]] <= 0.0)
+                        .collect();
+                    let mut toward = [0.0f32; 3];
+                    for &corner in &outside {
+                        let p = grid.point(ids[corner]);
+                        for a in 0..3 {
+                            toward[a] += p[a] / outside.len() as f32;
+                        }
+                    }
+                    for &corner in &inside {
+                        let p = grid.point(ids[corner]);
+                        for a in 0..3 {
+                            toward[a] -= p[a] / inside.len() as f32;
+                        }
+                    }
+                    let cross = |a: usize, b: usize| grid.edge_point_mm(ids[a], ids[b]);
+                    match inside.len() {
+                        1 => {
+                            let p = [
+                                cross(inside[0], outside[0]),
+                                cross(inside[0], outside[1]),
+                                cross(inside[0], outside[2]),
+                            ];
+                            triangles.push(oriented_smooth_triangle(p, toward));
+                        }
+                        3 => {
+                            let p = [
+                                cross(outside[0], inside[0]),
+                                cross(outside[0], inside[1]),
+                                cross(outside[0], inside[2]),
+                            ];
+                            triangles.push(oriented_smooth_triangle(p, toward));
+                        }
+                        2 => {
+                            let p = [
+                                cross(inside[0], outside[0]),
+                                cross(inside[0], outside[1]),
+                                cross(inside[1], outside[1]),
+                                cross(inside[1], outside[0]),
+                            ];
+                            triangles.push(oriented_smooth_triangle([p[0], p[1], p[2]], toward));
+                            triangles.push(oriented_smooth_triangle([p[0], p[2], p[3]], toward));
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            }
+        }
+    }
+    if triangles.is_empty() {
+        return Err(ExportError::EmptySurface);
+    }
+    stl_header(writer, triangles.len())?;
+    for [a, b, c] in &triangles {
+        triangle(writer, *a, *b, *c)?;
+    }
+    Ok(ExportCounts {
+        dots: selected.count,
+        vertices: triangles.len() * 3,
+        triangles: triangles.len(),
+        grid_cell_size_m: Some(step),
+    })
+}
+
+/// Exports the padded level set with interpolated smooth triangles by default;
+/// `SurfaceStyle::Blocky` preserves the cubical face extraction.
 pub fn export_stl_surface(
     snapshot: &Snapshot,
     selection: Selection,
@@ -469,6 +680,9 @@ pub fn export_stl_surface(
     } else {
         snapshot.spacing_m * 0.25
     };
+    if options.style == SurfaceStyle::Smooth && effective < step * 0.5 {
+        return Err(ExportError::EmptySurface);
+    }
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
     for i in selected.indices() {
@@ -492,6 +706,9 @@ pub fn export_stl_surface(
     // A byte per grid sample bounds memory, including at the 5 cm full volume.
     if cells > 200_000_000 {
         return Err(ExportError::TooLarge);
+    }
+    if options.style == SurfaceStyle::Smooth {
+        return smooth_surface(&selected, effective, origin, step, dims, cells, writer);
     }
     let mut grid = Grid {
         origin,
@@ -562,5 +779,6 @@ pub fn export_stl_surface(
         dots: selected.count,
         vertices: triangles * 3,
         triangles,
+        grid_cell_size_m: Some(step),
     })
 }

@@ -1,9 +1,4 @@
-Running as unit: run-p2007954-i10433535.scope; invocation ID: 382807ad7d1046efbd97d7f2d7d1c532
-   Compiling serde_core v1.0.229
-   Compiling serde_json v1.0.145
-   Compiling itoa v1.0.19
-   Compiling ryu v1.0.23
-   Compiling memchr v2.8.3
+Running as unit: run-p2103281-i10439964.scope; invocation ID: 5cb24ffcae6d4c15be4a1806c8aa8de5
    Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
-    Finished `release` profile [optimized] target(s) in 2.10s
+    Finished `release` profile [optimized] target(s) in 0.32s
      Running `target/release/examples/benchmark`

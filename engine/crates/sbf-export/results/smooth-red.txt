@@ -1,0 +1,59 @@
+Running as unit: run-p2067435-i10502493.scope; invocation ID: 4dbbd0599e2342baa5072af2c9725ccf
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+error[E0432]: unresolved import `sbf_export::SurfaceStyle`
+ --> crates/sbf-export/tests/exports.rs:2:55
+  |
+2 |     CubeOptions, Selection, Snapshot, SurfaceOptions, SurfaceStyle, export_glb, export_ply, export_stl_cubes,
+  |                                                       ^^^^^^^^^^^^ no `SurfaceStyle` in the root
+
+error[E0560]: struct `SurfaceOptions` has no field named `style`
+   --> crates/sbf-export/tests/exports.rs:214:17
+    |
+214 |                 style: SurfaceStyle::Smooth,
+    |                 ^^^^^ `SurfaceOptions` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+error[E0560]: struct `SurfaceOptions` has no field named `style`
+   --> crates/sbf-export/tests/exports.rs:261:13
+    |
+261 |             style: SurfaceStyle::Blocky,
+    |             ^^^^^ `SurfaceOptions` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+error[E0560]: struct `SurfaceOptions` has no field named `style`
+   --> crates/sbf-export/tests/exports.rs:283:13
+    |
+283 |             style: SurfaceStyle::Smooth,
+    |             ^^^^^ `SurfaceOptions` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+error[E0609]: no field `grid_cell_size_m` on type `ExportCounts`
+   --> crates/sbf-export/tests/exports.rs:307:23
+    |
+307 |     assert_eq!(counts.grid_cell_size_m, Some(0.0125));
+    |                       ^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `dots`, `vertices`, `triangles`
+
+error[E0560]: struct `SurfaceOptions` has no field named `style`
+   --> crates/sbf-export/tests/exports.rs:320:30
+    |
+320 |             SurfaceOptions { style: SurfaceStyle::Blocky, ..SurfaceOptions::default() },
+    |                              ^^^^^ `SurfaceOptions` does not have this field
+    |
+    = note: available fields are: `radius_m`, `iso_level`
+
+error[E0609]: no field `grid_cell_size_m` on type `ExportCounts`
+   --> crates/sbf-export/tests/exports.rs:323:25
+    |
+323 |         assert!((counts.grid_cell_size_m.unwrap() - expected).abs() < 1e-6);
+    |                         ^^^^^^^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `dots`, `vertices`, `triangles`
+
+Some errors have detailed explanations: E0432, E0560, E0609.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `sbf-export` (test "exports") due to 7 previous errors

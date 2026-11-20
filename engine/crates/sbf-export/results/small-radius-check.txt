@@ -1,0 +1,9 @@
+Running as unit: run-p2097330-i10448707.scope; invocation ID: 0a9ceef22718499986af57de0025c4a8
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
+
+running 1 test
+test no_surface_for_too_small_effective_radius ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s

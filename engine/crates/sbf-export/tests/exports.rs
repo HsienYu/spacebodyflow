@@ -1,6 +1,6 @@
 use sbf_export::{
-    CubeOptions, Selection, Snapshot, SurfaceOptions, export_glb, export_ply, export_stl_cubes,
-    export_stl_surface,
+    CubeOptions, Selection, Snapshot, SurfaceOptions, SurfaceStyle, export_glb, export_ply,
+    export_stl_cubes, export_stl_surface,
 };
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -211,6 +211,7 @@ fn surface_single_dot_radius_and_boundary() {
             SurfaceOptions {
                 radius_m: Some(radius),
                 iso_level: 0.0,
+                style: SurfaceStyle::Smooth,
             },
             &mut bytes,
         )
@@ -257,6 +258,7 @@ fn surface_sphere_volume_is_reasonable() {
         SurfaceOptions {
             radius_m: Some(0.1),
             iso_level: 0.0,
+            style: SurfaceStyle::Blocky,
         },
         &mut bytes,
     )
@@ -266,7 +268,10 @@ fn surface_sphere_volume_is_reasonable() {
     assert_watertight(&tris);
     let expected = 4.0 / 3.0 * std::f64::consts::PI * 0.5f64.powi(3) * 1e9;
     let error = (signed_volume(&tris) - expected).abs() / expected;
-    assert!(error < 0.3, "sphere volume relative error {error}");
+    assert!(
+        error < 0.3,
+        "blocky dilated-region volume relative error {error}"
+    );
 }
 
 #[test]
@@ -278,12 +283,71 @@ fn no_surface_for_too_small_effective_radius() {
         SurfaceOptions {
             radius_m: Some(0.00001),
             iso_level: 0.9,
+            style: SurfaceStyle::Smooth,
         },
         &mut out,
     )
     .unwrap_err();
     assert!(err.to_string().contains("no triangles"));
     assert!(out.is_empty());
+}
+
+#[test]
+fn smooth_default_sphere_has_analytic_volume_and_boundary_closure() {
+    // One dot's field is 1 - distance/radius. At radius 0.5 m and iso 0.25,
+    // its exact level set is a sphere of radius 0.375 m, even at the volume edge.
+    let mut s = snapshot(vec![[0.0; 3]], vec![[0.0; 3]]);
+    s.spacing_m = 0.05;
+    let mut bytes = Vec::new();
+    let counts = export_stl_surface(
+        &s,
+        Selection::All,
+        SurfaceOptions {
+            radius_m: Some(0.5),
+            iso_level: 0.25,
+            ..SurfaceOptions::default()
+        },
+        &mut bytes,
+    )
+    .unwrap();
+    let tris = stl_triangles(&file_round_trip(bytes));
+    assert_watertight(&tris);
+    assert_eq!(counts.triangles, tris.len());
+    assert_eq!(counts.grid_cell_size_m, Some(0.0125));
+    let expected = 4.0 / 3.0 * std::f64::consts::PI * 0.375f64.powi(3) * 1e9;
+    let error = (signed_volume(&tris) - expected).abs() / expected;
+    assert!(error <= 0.05, "smooth sphere relative volume error {error}");
+    let max_radial_error_mm = tris
+        .iter()
+        .flatten()
+        .map(|p| (p.iter().map(|v| (*v as f64).powi(2)).sum::<f64>().sqrt() - 375.0).abs())
+        .fold(0.0f64, f64::max);
+    assert!(
+        max_radial_error_mm <= 1.5,
+        "smooth sphere radial error {max_radial_error_mm} mm"
+    );
+}
+
+#[test]
+fn blocky_style_remains_available_and_cell_size_is_reported() {
+    for (n, expected) in [(1, 0.025), (10_001, 0.05), (100_001, 0.1)] {
+        let s = snapshot(vec![[0.0; 3]; n], vec![[0.0; 3]; n]);
+        for style in [SurfaceStyle::Blocky, SurfaceStyle::Smooth] {
+            let mut out = Vec::new();
+            let counts = export_stl_surface(
+                &s,
+                Selection::All,
+                SurfaceOptions {
+                    style,
+                    ..SurfaceOptions::default()
+                },
+                &mut out,
+            )
+            .unwrap();
+            assert!((counts.grid_cell_size_m.unwrap() - expected).abs() < 1e-6);
+            assert_watertight(&stl_triangles(&file_round_trip(out)));
+        }
+    }
 }
 
 #[test]
