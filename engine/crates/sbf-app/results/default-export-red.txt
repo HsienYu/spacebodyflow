@@ -1,0 +1,13 @@
+Running as unit: run-p2265035-i10656136.scope; invocation ID: 3bb109e1fd2e4c268ee943bd24c59bce
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e2-app/engine/crates/sbf-app)
+error[E0599]: no associated function or constant named `ui_defaults` found for struct `ExportOptions` in the current scope
+   --> crates/sbf-app/tests/app_logic.rs:114:43
+    |
+114 |     let (options, shown) = ExportOptions::ui_defaults(snapshot.spacing_m);
+    |                                           ^^^^^^^^^^^ associated function or constant not found in `ExportOptions`
+    |
+help: there is an associated function `default` with a similar name
+   --> /rustc/48a229ceaefd4985c50990b14116b6d856af0985/library/core/src/default.rs:139:4
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sbf-app` (test "app_logic") due to 1 previous error

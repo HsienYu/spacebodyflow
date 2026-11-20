@@ -3,4 +3,4 @@ screenshot=engine/crates/sbf-app/results/screenshots/live-free.png dancer_positi
 screenshot=engine/crates/sbf-app/results/screenshots/live-locked.png dancer_position=Some([3.0, 1.0, 3.0]) placement=Locked
 screenshot=engine/crates/sbf-app/results/screenshots/playback-middle.png dancer_position=Some([3.1916347, 1.0, 3.4205427]) placement=Free
 screenshot=engine/crates/sbf-app/results/screenshots/export-result.png dancer_position=Some([3.1916347, 1.0, 3.4205427]) placement=Free
-export=/tmp/sbf-app-screenshot-1795206833096764601.ply dots=29791 bytes=834349
+export=/tmp/sbf-app-screenshot-1795207370630891469.ply dots=91 bytes=2746

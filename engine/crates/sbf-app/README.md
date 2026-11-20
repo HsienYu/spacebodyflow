@@ -8,7 +8,7 @@ From `engine/`, run `cargo run --release -p sbf-app`. On macOS, use `./run-app-m
 
 ## Files
 
-`settings.json` in the working directory restores settings at launch. Recordings go to `takes/`, exports to `exports/`, and Mac sensing logs to `logs/`; these are gitignored. An existing export destination is refused. You can supply an explicit export path in the panel. The initial position is numeric; floor clicking is not implemented.
+`settings.json` in the working directory restores settings at launch. Recordings go to `takes/`, exports to `exports/`, and Mac sensing logs to `logs/`; these are gitignored. An existing export destination is refused. The export panel shows spacing-based defaults for displaced-dot threshold, cube edge, and surface radius; unchanged fields use the export crate defaults. You can supply an explicit export path in the panel. The initial position is numeric; floor clicking is not implemented.
 
 ## Test and verification
 

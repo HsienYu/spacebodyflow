@@ -121,7 +121,25 @@ impl Default for ExportOptions {
         }
     }
 }
+#[derive(Clone, Copy, Debug)]
+pub struct UiExportValues {
+    pub threshold_m: f32,
+    pub cube_edge_m: f32,
+    pub surface_radius_m: f32,
+}
 impl ExportOptions {
+    pub fn ui_defaults(spacing_m: f32) -> (Self, UiExportValues) {
+        let options = Self::default();
+        let shown = options.ui_values(spacing_m);
+        (options, shown)
+    }
+    pub fn ui_values(&self, spacing_m: f32) -> UiExportValues {
+        UiExportValues {
+            threshold_m: self.threshold_m.unwrap_or(spacing_m * 0.1),
+            cube_edge_m: self.cube_edge_m.unwrap_or(spacing_m * 0.25),
+            surface_radius_m: self.surface_radius_m.unwrap_or(spacing_m * 1.5),
+        }
+    }
     pub fn validate(&self) -> Result<(), String> {
         if self.threshold_m.is_some_and(|v| !v.is_finite() || v < 0.0) {
             return Err("threshold must be finite and nonnegative".into());
@@ -294,5 +312,25 @@ pub fn step_budget(accumulated_seconds: f32, elapsed_seconds: f32) -> StepBudget
         steps,
         remaining_seconds,
         dropped_time: available > 2,
+    }
+}
+
+pub fn input_space_label(space: Option<Space>) -> &'static str {
+    match space {
+        Some(Space::Room) => "room",
+        Some(Space::Camera) => "camera",
+        None => "no input",
+    }
+}
+pub fn dancer_position_label(position: Option<[f32; 3]>) -> String {
+    match position {
+        Some([x, y, z]) => format!("x {x:.2} m, y {y:.2} m, z {z:.2} m"),
+        None => "no dancer".into(),
+    }
+}
+pub fn packet_age_label(age: Option<std::time::Duration>) -> String {
+    match age {
+        Some(age) => format!("{:.2} s", age.as_secs_f32()),
+        None => "no packet".into(),
     }
 }

@@ -1,8 +1,8 @@
 mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
-    AppState, ExportOptions, Format, Shuttle, default_export_path, export_to_path, load_settings,
-    save_settings,
+    AppState, ExportOptions, Format, Shuttle, dancer_position_label, default_export_path,
+    export_to_path, input_space_label, load_settings, packet_age_label, save_settings,
 };
 use sbf_core::{
     pose::{Joint, Packet, Space, UdpPoseReceiver},
@@ -178,6 +178,9 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         let mut app = App::new(state);
         app.source = "scripted-room-pose".into();
         app.space = Some(Space::Room);
+        app.last_packet_at = Some(Instant::now());
+        app.packet_rate = 60.0;
+        app.accepted = 2;
         app.synthetic = false;
         screenshot_app(&mut renderer, &mut app, &dir.join(name), "all")?;
     }
@@ -206,8 +209,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
             .as_nanos()
     ));
     let snapshot = app.state.snapshot();
-    let mut opts = ExportOptions::default();
-    opts.displaced_only = false;
+    let opts = app.export_options.clone();
     let (counts, size) = export_to_path(&snapshot, &opts, &out)?;
     app.status = format!(
         "Exported {} dots, {} vertices, {} triangles, {} bytes",
@@ -228,6 +230,32 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         size
     );
     Ok(())
+}
+fn metric_option(
+    ui: &mut egui::Ui,
+    label: &str,
+    option: &mut Option<f32>,
+    mut shown: f32,
+    default: f32,
+) {
+    ui.horizontal(|ui| {
+        ui.label(label);
+        if ui
+            .add(
+                egui::DragValue::new(&mut shown)
+                    .speed(0.001)
+                    .fixed_decimals(3)
+                    .suffix(" m"),
+            )
+            .changed()
+        {
+            *option = if (shown - default).abs() < 0.0005 {
+                None
+            } else {
+                Some(shown)
+            };
+        }
+    });
 }
 fn section<R>(
     ui: &mut egui::Ui,
@@ -288,6 +316,7 @@ impl App {
     fn new(state: AppState) -> Self {
         let draft = state.engine.settings().clone();
         let style = DotStyle::for_spacing(draft.spacing_m);
+        let export_options = ExportOptions::ui_defaults(draft.spacing_m).0;
         let mut recent: Vec<PathBuf> = std::fs::read_dir("takes")
             .ok()
             .into_iter()
@@ -322,7 +351,7 @@ impl App {
             status,
             take_path: String::new(),
             recent,
-            export_options: ExportOptions::default(),
+            export_options,
             export_path: String::new(),
             export_rx: None,
             window: None,
@@ -649,22 +678,26 @@ impl App {
                         self.status = "No current pose to align".into();
                     }
                 }
-                ui.label(format!("Source: {} | space: {:?}", self.source, self.space));
+                ui.label(format!(
+                    "Source: {} | space: {}",
+                    self.source,
+                    input_space_label(self.space)
+                ));
                 ui.label(format!(
                     "{:.1} packets/s | age: {}",
                     self.packet_rate,
-                    self.last_packet_at
-                        .map(|t| format!("{:.2}s", now.duration_since(t).as_secs_f32()))
-                        .unwrap_or("never".into())
+                    packet_age_label(self.last_packet_at.map(|t| now.duration_since(t)))
                 ));
                 ui.label(format!("Rejected: {} {}", self.rejected, self.last_reason));
                 ui.label(format!(
-                    "Position: {:?}",
-                    self.state
-                        .timeline
-                        .as_ref()
-                        .and_then(|t| t.dancer_position())
-                        .or_else(|| self.state.engine.dancer_position())
+                    "Position: {}",
+                    dancer_position_label(
+                        self.state
+                            .timeline
+                            .as_ref()
+                            .and_then(|t| t.dancer_position())
+                            .or_else(|| self.state.engine.dancer_position())
+                    )
                 ));
                 ui.checkbox(&mut self.show_dancer, "Show dancer");
             },
@@ -703,7 +736,11 @@ impl App {
                 ui.add(
                     egui::Slider::new(&mut self.draft.restitution, 0.0..=1.0).text("Restitution"),
                 );
-                ui.add(egui::DragValue::new(&mut self.draft.influence_radius_m).prefix("Radius "));
+                ui.add(
+                    egui::DragValue::new(&mut self.draft.influence_radius_m)
+                        .prefix("Radius ")
+                        .suffix(" m"),
+                );
                 if ui.button("Apply simulation").clicked() {
                     self.apply();
                 }
@@ -818,18 +855,34 @@ impl App {
                 }
                 ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
                 ui.checkbox(&mut self.export_options.blocky, "Blocky surface");
-                for (v, label) in [
-                    (&mut self.export_options.threshold_m, "Threshold m"),
-                    (&mut self.export_options.cube_edge_m, "Cube edge m"),
-                    (
-                        &mut self.export_options.surface_radius_m,
-                        "Surface radius m",
-                    ),
-                ] {
-                    let mut n = v.unwrap_or(0.0);
-                    ui.add(egui::DragValue::new(&mut n).prefix(label));
-                    *v = if n == 0.0 { None } else { Some(n) };
-                }
+                let spacing = self
+                    .state
+                    .timeline
+                    .as_ref()
+                    .map(|t| t.take().settings.spacing_m)
+                    .unwrap_or(self.state.engine.settings().spacing_m);
+                let shown = self.export_options.ui_values(spacing);
+                metric_option(
+                    ui,
+                    "Threshold",
+                    &mut self.export_options.threshold_m,
+                    shown.threshold_m,
+                    spacing * 0.1,
+                );
+                metric_option(
+                    ui,
+                    "Cube edge",
+                    &mut self.export_options.cube_edge_m,
+                    shown.cube_edge_m,
+                    spacing * 0.25,
+                );
+                metric_option(
+                    ui,
+                    "Surface radius",
+                    &mut self.export_options.surface_radius_m,
+                    shown.surface_radius_m,
+                    spacing * 1.5,
+                );
                 ui.add(
                     egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99)
                         .text("Iso level"),

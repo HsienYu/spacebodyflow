@@ -100,3 +100,47 @@ fn step_budget_caps_catch_up_and_drops_excess() {
     let b = sbf_app::step_budget(b.remaining_seconds, 0.009);
     assert_eq!(b.steps, 1);
 }
+
+#[test]
+fn ui_default_displaced_export_uses_spacing_threshold() {
+    let snapshot = sbf_export::Snapshot {
+        volume_size_m: [1.0; 3],
+        spacing_m: 0.2,
+        rest: vec![[0.0, 0.0, 0.0]; 6],
+        position: vec![
+            [0.0, 0.0, 0.0],
+            [0.01, 0.0, 0.0],
+            [0.03, 0.0, 0.0],
+            [0.05, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+        ],
+        velocity: vec![[0.0; 3]; 6],
+    };
+    let (options, shown) = ExportOptions::ui_defaults(snapshot.spacing_m);
+    assert!(options.displaced_only);
+    assert_eq!(options.threshold_m, None);
+    assert!((shown.threshold_m - 0.02).abs() < 1e-6);
+    assert!((shown.cube_edge_m - 0.05).abs() < 1e-6);
+    assert!((shown.surface_radius_m - 0.3).abs() < 1e-6);
+    let path =
+        std::env::temp_dir().join(format!("sbf-default-displaced-{}.ply", std::process::id()));
+    let (counts, _) = export_to_path(&snapshot, &options, &path).unwrap();
+    assert_eq!(counts.dots, 2);
+}
+
+#[test]
+fn status_labels_are_human_readable() {
+    assert_eq!(sbf_app::input_space_label(Some(Space::Room)), "room");
+    assert_eq!(sbf_app::input_space_label(None), "no input");
+    assert_eq!(
+        sbf_app::dancer_position_label(Some([4.1, 1.0, 3.6999998])),
+        "x 4.10 m, y 1.00 m, z 3.70 m"
+    );
+    assert_eq!(sbf_app::dancer_position_label(None), "no dancer");
+    assert_eq!(
+        sbf_app::packet_age_label(Some(std::time::Duration::from_millis(1234))),
+        "1.23 s"
+    );
+    assert_eq!(sbf_app::packet_age_label(None), "no packet");
+}
