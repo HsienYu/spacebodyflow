@@ -61,6 +61,7 @@ pub fn copy_marks(root: &Path) -> Result<(), String> {
 
 pub struct SensingSupervisor {
     root: PathBuf,
+    log_dir: PathBuf,
     phase: SourcePhase,
     message: String,
     log_path: Option<PathBuf>,
@@ -78,8 +79,13 @@ pub struct SensingSupervisor {
 }
 impl SensingSupervisor {
     pub fn new(root: PathBuf) -> Result<Self, String> {
+        let log_dir = root.join("engine/logs");
+        Self::with_log_dir(root, log_dir)
+    }
+    pub fn with_log_dir(root: PathBuf, log_dir: PathBuf) -> Result<Self, String> {
         Ok(Self {
             root: validate_root(root)?,
+            log_dir,
             phase: SourcePhase::Stopped,
             message: "stopped".into(),
             log_path: None,
@@ -98,6 +104,10 @@ impl SensingSupervisor {
     }
     pub fn phase(&self) -> SourcePhase {
         self.phase
+    }
+    pub fn set_log_dir(&mut self, log_dir: PathBuf) {
+        self.stop();
+        self.log_dir = log_dir;
     }
     pub fn message(&self) -> &str {
         &self.message
@@ -176,12 +186,12 @@ impl SensingSupervisor {
     }
     fn launch(&mut self, args: &[&str], calibration: bool) -> Result<(), String> {
         self.stop();
-        fs::create_dir_all(self.root.join("engine/logs")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.log_dir).map_err(|e| e.to_string())?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let log_path = self.root.join(format!("engine/logs/sensing-{stamp}Z.log"));
+        let log_path = self.log_dir.join(format!("sensing-{stamp}Z.log"));
         let log = OpenOptions::new()
             .write(true)
             .create_new(true)

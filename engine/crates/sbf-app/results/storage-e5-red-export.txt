@@ -1,0 +1,22 @@
+Running as unit: run-p2795523-i11224151.scope; invocation ID: 01d4feda3c204825bbc7a4f33801d52f
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0599]: no method named `export_destination` found for struct `DataStore` in the current scope
+   --> crates/sbf-app/tests/storage_e5.rs:125:22
+    |
+125 |     assert_eq!(store.export_destination("custom.ply").unwrap(), home.join("new place/exports/custom.ply"));
+    |                      ^^^^^^^^^^^^^^^^^^ method not found in `DataStore`
+
+error[E0599]: no method named `export_destination` found for struct `DataStore` in the current scope
+   --> crates/sbf-app/tests/storage_e5.rs:126:22
+    |
+126 |     assert_eq!(store.export_destination(&home.join("outside.ply").display().to_string()).unwrap(), home.join("outside.ply"));
+    |                      ^^^^^^^^^^^^^^^^^^ method not found in `DataStore`
+
+error[E0599]: no method named `export_destination` found for struct `DataStore` in the current scope
+   --> crates/sbf-app/tests/storage_e5.rs:127:19
+    |
+127 |     assert!(store.export_destination("../outside.ply").unwrap_err().contains(".."));
+    |                   ^^^^^^^^^^^^^^^^^^ method not found in `DataStore`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sbf-app` (test "storage_e5") due to 3 previous errors

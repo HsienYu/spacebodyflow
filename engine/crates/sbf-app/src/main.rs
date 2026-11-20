@@ -11,6 +11,9 @@ use sbf_app::{
     dancer_position_label, default_export_path, draw_view_controls, export_to_path,
     input_space_label, key_action, list_takes, load_settings, packet_age_label, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
+    storage::{
+        DataStore, external_open_command, import_old_takes, list_all_takes, migrate_settings,
+    },
     take_label,
 };
 use sbf_core::{
@@ -41,6 +44,9 @@ fn main() -> Result<(), String> {
     if args.len() == 3 && args[1] == "--screenshot-e4" {
         return screenshots_e4(PathBuf::from(&args[2]));
     }
+    if args.len() == 3 && args[1] == "--screenshot-e5" {
+        return screenshots_e5(PathBuf::from(&args[2]));
+    }
     let mut cam_a = None;
     let mut cam_b = None;
     let mut spacing = None;
@@ -62,21 +68,38 @@ fn main() -> Result<(), String> {
     if cam_a.is_some() != cam_b.is_some() {
         return Err("Both --cam-a and --cam-b are required".into());
     }
-    let (mut settings, message) = load_settings(&PathBuf::from("settings.json"));
+    let storage = DataStore::from_environment()?;
+    let migration_message = match locate_root() {
+        Ok(root) => match migrate_settings(&root, storage.root()) {
+            Ok(Some(old)) => Some(format!(
+                "Copied settings from {} to {}",
+                old.display(),
+                storage.settings().display()
+            )),
+            Ok(None) => None,
+            Err(e) => Some(format!("Settings migration failed: {e}")),
+        },
+        Err(_) => None,
+    };
+    let (mut settings, message) = load_settings(&storage.settings());
     if let Some(spacing) = spacing {
         settings.spacing_m = spacing;
         settings.validate()?;
     }
     let state = AppState::new(settings)?;
-    let mut app = App::new(state);
+    let mut app = App::new(state, storage);
     if let (Some(a), Some(b)) = (cam_a, cam_b) {
         app.selected_a = a;
         app.selected_b = b;
         app.set_input_mode(InputMode::Cameras);
         app.start_cameras();
     }
-    if let Some(m) = message {
-        app.status = m;
+    let messages = [migration_message, message]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    if !messages.is_empty() {
+        app.status = messages.join("; ");
     }
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     event_loop.set_control_flow(ControlFlow::Wait);
@@ -107,13 +130,18 @@ struct CalibrationUi {
     status: String,
 }
 impl CalibrationUi {
-    fn new(root: PathBuf, ids: [String; 2], names: [String; 2]) -> Result<Self, String> {
+    fn new(
+        root: PathBuf,
+        log_dir: PathBuf,
+        ids: [String; 2],
+        names: [String; 2],
+    ) -> Result<Self, String> {
         let marks_path = root.join("sensing/marks.json");
         if !marks_path.exists() {
             copy_marks(&root)?;
         }
         let marks = MarksTable::load(&marks_path)?;
-        let preview = PreviewSession::start(root.clone(), &ids[0], &ids[1])?;
+        let preview = PreviewSession::start_with_logs(root.clone(), log_dir, &ids[0], &ids[1])?;
         Ok(Self::with_data(root, ids, names, marks, Some(preview)))
     }
     fn with_data(
@@ -427,6 +455,8 @@ fn screenshot_app(
 }
 fn screenshots(dir: PathBuf) -> Result<(), String> {
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    let screenshot_storage = DataStore::open(dir.join("data"), dir.join("config.json"), false)?;
     let mut settings = Settings::default();
     settings.spacing_m = 0.2;
     let seed = AppState::new(settings.clone())?;
@@ -441,7 +471,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         state
             .engine
             .step_with_pose(Some(screenshot_pose(2, 2.6, 2.1)))?;
-        let mut app = App::new(state);
+        let mut app = App::new(state, screenshot_storage.clone());
         app.source = "scripted-room-pose".into();
         app.space = Some(Space::Room);
         app.last_packet_at = Some(Instant::now());
@@ -457,7 +487,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
     for i in 0..60 {
         state.engine.step_synthetic(i as f32 * FIXED_DT);
     }
-    let mut recording_app = App::new(state);
+    let mut recording_app = App::new(state, screenshot_storage.clone());
     screenshot_app(
         &mut renderer,
         &mut recording_app,
@@ -470,7 +500,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
     state.recording = false;
     state.timeline = Some(sbf_core::Timeline::new(take)?);
     state.timeline.as_mut().unwrap().seek_step(30)?;
-    let mut app = App::new(state);
+    let mut app = App::new(state, screenshot_storage.clone());
     app.status = "Playback: middle of recorded take".into();
     screenshot_app(
         &mut renderer,
@@ -493,7 +523,10 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
             .map_err(|e| e.to_string())?;
     }
-    let mut error_app = App::new(AppState::new(Settings::default())?);
+    let mut error_app = App::new(
+        AppState::new(Settings::default())?,
+        screenshot_storage.clone(),
+    );
     error_app.supervisor = Some(SensingSupervisor::new(root)?);
     error_app.selected_a = "A".into();
     error_app.selected_b = "B".into();
@@ -566,6 +599,8 @@ fn synthetic_preview_frame(side: usize) -> Frame {
 }
 fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    let screenshot_storage = DataStore::open(dir.join("data"), dir.join("config.json"), false)?;
     let mut settings = Settings::default();
     settings.spacing_m = 0.2;
     let seed = AppState::new(settings.clone())?;
@@ -587,7 +622,7 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
             None,
         )
     };
-    let mut half = App::new(AppState::new(settings.clone())?);
+    let mut half = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
     half.receiver = None;
     let mut calibration = make_screen();
     calibration.frames = [
@@ -609,7 +644,7 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
         &dir.join("calibration-half-clicked.png"),
         "Display",
     )?;
-    let mut solved = App::new(AppState::new(settings.clone())?);
+    let mut solved = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
     solved.receiver = None;
     let mut calibration = make_screen();
     calibration.frames = [
@@ -640,7 +675,7 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
         &dir.join("calibration-result.png"),
         "Display",
     )?;
-    let mut countdown = App::new(AppState::new(settings.clone())?);
+    let mut countdown = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
     countdown.receiver = None;
     countdown
         .center_sampler
@@ -653,13 +688,50 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
     )?;
     settings.room_to_volume_m = Some([1.98, 0.0, 2.02]);
     settings.center_set_at_utc = Some("2026-11-20 22:40 UTC".into());
-    let mut stored = App::new(AppState::new(settings)?);
+    let mut stored = App::new(AppState::new(settings)?, screenshot_storage);
     stored.receiver = None;
     screenshot_app(
         &mut renderer,
         &mut stored,
         &dir.join("stored-center.png"),
         "Dancer",
+    )?;
+    Ok(())
+}
+fn screenshots_e5(dir: PathBuf) -> Result<(), String> {
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    let storage = DataStore::open(dir.join("data"), dir.join("config.json"), false)?;
+    let mut settings = Settings::default();
+    settings.spacing_m = 0.2;
+    let seed = AppState::new(settings.clone())?;
+    let dots = render::dots(seed.engine.lattice());
+    let mut renderer = pollster::block_on(Renderer::new(1280, 800, &dots, None))?;
+    let mut app = App::new(seed, storage.clone());
+    app.receiver = None;
+    app.status = format!("User files are stored in {}", storage.root().display());
+    screenshot_app(
+        &mut renderer,
+        &mut app,
+        &dir.join("settings-data-folder.png"),
+        "Settings",
+    )?;
+    drop(app);
+    let stub_root = dir.join("stub-repository");
+    let old_takes = stub_root.join("engine/takes");
+    fs::create_dir_all(&old_takes).map_err(|e| e.to_string())?;
+    let old_take = old_takes.join("20261120T215000.sbftake");
+    fs::write(&old_take, b"screenshot-only unreadable take").map_err(|e| e.to_string())?;
+    let mut app = App::new(AppState::new(settings)?, storage);
+    app.receiver = None;
+    app.take_entries = list_all_takes(app.storage.root(), &stub_root)?;
+    app.selected_take = old_take.display().to_string();
+    app.status = "Old location takes remain available; use Import old takes to copy them".into();
+    screenshot_app(
+        &mut renderer,
+        &mut app,
+        &dir.join("old-location-take.png"),
+        "Display",
     )?;
     Ok(())
 }
@@ -701,6 +773,8 @@ fn section<R>(
 }
 struct App {
     state: AppState,
+    storage: DataStore,
+    data_folder_draft: String,
     draft: Settings,
     receiver: Option<UdpPoseReceiver>,
     last_packet: Option<Packet>,
@@ -732,6 +806,7 @@ struct App {
     take_entries: Vec<TakeEntry>,
     export_options: ExportOptions,
     export_path: String,
+    last_export: Option<PathBuf>,
     export_rx: Option<mpsc::Receiver<Result<String, String>>>,
     window: Option<Arc<Window>>,
     surface: Option<wgpu::Surface<'static>>,
@@ -753,22 +828,29 @@ struct App {
     dropped_since_stats: bool,
 }
 impl App {
-    fn new(state: AppState) -> Self {
+    fn new(state: AppState, storage: DataStore) -> Self {
         let draft = state.engine.settings().clone();
         let style = DotStyle::for_spacing(draft.spacing_m);
         let export_options = ExportOptions::ui_defaults(draft.spacing_m).0;
-        let take_entries = list_takes(&PathBuf::from("takes")).unwrap_or_default();
+        let root = locate_root();
+        let take_entries = match &root {
+            Ok(root) => list_all_takes(storage.root(), root).unwrap_or_default(),
+            Err(_) => list_takes(&storage.takes()).unwrap_or_default(),
+        };
         let recent = take_entries.iter().map(|e| e.path.clone()).collect();
         let (receiver, status) = match UdpPoseReceiver::bind(&draft.pose_listen_addr) {
             Ok(r) => (Some(r), String::new()),
             Err(e) => (None, e),
         };
-        let (supervisor, root_error) = match locate_root().and_then(SensingSupervisor::new) {
-            Ok(s) => (Some(s), String::new()),
-            Err(e) => (None, e),
-        };
+        let (supervisor, root_error) =
+            match root.and_then(|r| SensingSupervisor::with_log_dir(r, storage.logs())) {
+                Ok(s) => (Some(s), String::new()),
+                Err(e) => (None, e),
+            };
         Self {
             state,
+            data_folder_draft: storage.root().display().to_string(),
+            storage,
             draft,
             receiver,
             last_packet: None,
@@ -804,6 +886,7 @@ impl App {
             take_entries,
             export_options,
             export_path: String::new(),
+            last_export: None,
             export_rx: None,
             window: None,
             surface: None,
@@ -826,11 +909,62 @@ impl App {
         }
     }
     fn persist(&mut self) {
-        if let Err(e) = save_settings(
-            &PathBuf::from("settings.json"),
-            self.state.engine.settings(),
-        ) {
+        if let Err(e) = save_settings(&self.storage.settings(), self.state.engine.settings()) {
             self.status = e;
+        }
+    }
+    fn refresh_takes(&mut self) {
+        let entries = match locate_root() {
+            Ok(root) => list_all_takes(self.storage.root(), &root),
+            Err(_) => list_takes(&self.storage.takes()),
+        };
+        match entries {
+            Ok(entries) => {
+                self.recent = entries.iter().map(|e| e.path.clone()).collect();
+                self.take_entries = entries;
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    fn apply_data_folder(&mut self) {
+        match self
+            .storage
+            .apply(PathBuf::from(self.data_folder_draft.trim()))
+        {
+            Ok(()) => {
+                let settings_copy = self
+                    .state
+                    .engine
+                    .settings()
+                    .to_json()
+                    .and_then(|json| self.storage.save_settings_if_missing(json.as_bytes()));
+                if let Some(source) = &mut self.supervisor {
+                    source.set_log_dir(self.storage.logs());
+                }
+                self.data_folder_draft = self.storage.root().display().to_string();
+                self.export_path.clear();
+                self.last_export = None;
+                self.refresh_takes();
+                self.status = match settings_copy {
+                    Ok(true) => format!(
+                        "Data folder: {}; current settings saved there (camera source stopped)",
+                        self.storage.root().display()
+                    ),
+                    Ok(false) => format!(
+                        "Data folder: {}; existing settings kept (camera source stopped)",
+                        self.storage.root().display()
+                    ),
+                    Err(e) => format!("Data folder changed, but settings could not be saved: {e}"),
+                };
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    fn open_external(&mut self, path: &std::path::Path, reveal: bool) {
+        match external_open_command(path, reveal, cfg!(target_os = "macos")).status() {
+            Ok(status) if status.success() => {}
+            Ok(status) => self.status = format!("Could not open {}: {status}", path.display()),
+            Err(e) => self.status = format!("Could not open {}: {e}", path.display()),
         }
     }
     fn apply(&mut self) {
@@ -869,7 +1003,7 @@ impl App {
         match self.state.transport(action) {
             Ok(Some(take)) => {
                 let duration_seconds = take.duration_seconds();
-                let dir = PathBuf::from("takes");
+                let dir = self.storage.takes();
                 let path = dir.join(format!("{}.sbftake", utc_stamp()));
                 let result = std::fs::create_dir_all(&dir)
                     .and_then(|_| std::fs::File::create_new(&path))
@@ -878,6 +1012,7 @@ impl App {
                 match result {
                     Ok(()) => {
                         self.status = format!("Saved {}", path.display());
+                        self.selected_take = path.display().to_string();
                         self.recent.insert(0, path.clone());
                         let label = take_label(
                             &path.file_stem().unwrap_or_default().to_string_lossy(),
@@ -959,6 +1094,7 @@ impl App {
         match locate_root().and_then(|root| {
             CalibrationUi::new(
                 root,
+                self.storage.logs(),
                 [self.selected_a.clone(), self.selected_b.clone()],
                 names,
             )
@@ -1206,10 +1342,19 @@ impl App {
                 self.open_take(PathBuf::from(&self.selected_take));
             }
             if ui.button("Refresh takes").clicked() {
-                match list_takes(&PathBuf::from("takes")) {
-                    Ok(entries) => {
-                        self.recent = entries.iter().map(|e| e.path.clone()).collect();
-                        self.take_entries = entries;
+                self.refresh_takes();
+            }
+            if !self.selected_take.is_empty() && ui.button("Show take").clicked() {
+                self.open_external(&PathBuf::from(&self.selected_take), true);
+            }
+            if ui.button("Import old takes").clicked() {
+                match locate_root().and_then(|root| import_old_takes(&root, self.storage.root())) {
+                    Ok(counts) => {
+                        self.refresh_takes();
+                        self.status = format!(
+                            "Imported {} old takes; skipped {} existing names",
+                            counts.copied, counts.skipped
+                        );
                     }
                     Err(e) => self.status = e,
                 }
@@ -1236,6 +1381,15 @@ impl App {
                 .clicked()
             {
                 self.start_export();
+            }
+            if let Some(path) = self
+                .last_export
+                .clone()
+                .filter(|_| self.export_rx.is_none())
+            {
+                if ui.button("Show export").clicked() {
+                    self.open_external(&path, true);
+                }
             }
             egui::CollapsingHeader::new("Options").show(ui, |ui| {
                 ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
@@ -1275,6 +1429,9 @@ impl App {
                 ui.text_edit_singleline(&mut self.export_path);
             });
         });
+        if !self.selected_take.is_empty() {
+            ui.small(format!("Selected take: {}", self.selected_take));
+        }
         ui.label(&self.status);
     }
     fn view_with_center_overlay(&mut self, ui: &mut egui::Ui, now: Instant) {
@@ -1474,11 +1631,13 @@ impl App {
         let snapshot = self.state.snapshot();
         let options = self.export_options.clone();
         let p = if self.export_path.is_empty() {
-            let dir = PathBuf::from("exports");
-            if let Err(e) = std::fs::create_dir_all(&dir) {
-                self.status = e.to_string();
-                return;
-            }
+            let dir = match self.storage.ensure_exports() {
+                Ok(dir) => dir,
+                Err(e) => {
+                    self.status = e;
+                    return;
+                }
+            };
             let name = self
                 .recent
                 .first()
@@ -1493,9 +1652,22 @@ impl App {
                 .unwrap_or(self.state.engine.step_index() as f64 / 60.0);
             default_export_path(&dir, name, sec, options.format)
         } else {
-            PathBuf::from(&self.export_path)
+            match self.storage.export_destination(&self.export_path) {
+                Ok(path) => path,
+                Err(e) => {
+                    self.status = e;
+                    return;
+                }
+            }
         };
+        if let Some(parent) = p.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                self.status = format!("Create export folder {}: {e}", parent.display());
+                return;
+            }
+        }
         self.export_path = p.display().to_string();
+        self.last_export = Some(p.clone());
         let (tx, rx) = mpsc::channel();
         self.export_rx = Some(rx);
         self.status = "Exporting...".into();
@@ -1529,6 +1701,9 @@ impl App {
         };
         if let Some(rx) = &self.export_rx {
             if let Ok(r) = rx.try_recv() {
+                if r.is_err() {
+                    self.last_export = None;
+                }
                 self.status = r.unwrap_or_else(|e| e);
                 self.export_rx = None;
             }
@@ -1858,6 +2033,38 @@ impl App {
             "Settings",
             expand == Some("all") || expand == Some("Settings"),
             |ui| {
+                ui.label("Data folder");
+                ui.small(self.storage.root().display().to_string());
+                ui.text_edit_singleline(&mut self.data_folder_draft);
+                ui.horizontal(|ui| {
+                    if ui
+                        .add_enabled(
+                            !self.storage.overridden(),
+                            egui::Button::new("Apply data folder"),
+                        )
+                        .clicked()
+                    {
+                        self.apply_data_folder();
+                    }
+                    if ui
+                        .button(if cfg!(target_os = "macos") {
+                            "Open in Finder"
+                        } else {
+                            "Open folder"
+                        })
+                        .clicked()
+                    {
+                        let path = self.storage.root().to_path_buf();
+                        self.open_external(&path, false);
+                    }
+                });
+                if self.storage.overridden() {
+                    ui.small("SBF_DATA_DIR controls this folder for this run");
+                }
+                ui.small(
+                    "Camera marks and calibration remain in sensing/ in this repository checkout.",
+                );
+                ui.separator();
                 ui.label("Pose listen address");
                 ui.text_edit_singleline(&mut self.draft.pose_listen_addr);
                 if ui.button("Apply listen address").clicked() {

@@ -1,0 +1,13 @@
+Running as unit: run-p2808670-i11247940.scope; invocation ID: ff43aa5e00d3451f95717c4249f7f40d
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.08s
+     Running tests/storage_e5.rs (target/debug/deps/storage_e5-aea042b9e56fd9e0)
+
+running 6 tests
+test migration_copies_settings_once_and_import_skips_duplicates ... ok
+test invalid_or_unwritable_paths_are_refused ... ok
+test open_and_show_commands_keep_hostile_paths_as_single_arguments ... ok
+test apply_persists_choice_and_paths_are_inside_data_folder ... ok
+test resolution_prefers_env_then_config_then_documents ... ok
+test sensing_source_logs_use_the_data_folder ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
