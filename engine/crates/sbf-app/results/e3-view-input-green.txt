@@ -1,0 +1,12 @@
+Running as unit: run-p2619725-i11020191.scope; invocation ID: 60bf8364447d47278213b278dc2d9d2e
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.68s
+     Running tests/view_input_e3.rs (target/debug/deps/view_input_e3-9f56d6829a33dba4)
+
+running 4 tests
+test clicking_view_leaves_keyboard_shortcuts_available ... ok
+test pinch_needs_shift_and_panels_and_buttons_do_not_navigate ... ok
+test primary_drag_orbits_secondary_and_modifier_drag_pan ... ok
+test trackpad_needs_shift_and_option_changes_orbit_to_pan ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s

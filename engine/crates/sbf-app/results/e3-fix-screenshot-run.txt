@@ -1,0 +1,7 @@
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+screenshot=crates/sbf-app/results/screenshots-e3/live-synthetic.png dancer_position=Some([4.1, 1.0, 3.6999998]) placement=Free
+screenshot=crates/sbf-app/results/screenshots-e3/recording.png dancer_position=Some([3.1916347, 1.0, 3.4205427]) placement=Free
+screenshot=crates/sbf-app/results/screenshots-e3/playback-middle.png dancer_position=Some([3.0960655, 1.0, 3.4428234]) placement=Free
+screenshot=crates/sbf-app/results/screenshots-e3/input-error.png dancer_position=None placement=Free
+screenshot=crates/sbf-app/results/screenshots-e3/export-result.png dancer_position=Some([3.0960655, 1.0, 3.4428234]) placement=Free
+export=/tmp/sbf-app-screenshot-1795212933032448388.ply dots=59 bytes=1850

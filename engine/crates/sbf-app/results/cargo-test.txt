@@ -1,6 +1,6 @@
-Running as unit: run-p2507234-i10941768.scope; invocation ID: 0053b85fdcd0453a93bfe1c858582567
+Running as unit: run-p2622350-i11024486.scope; invocation ID: 002cb4eb073444b1867eb7c9ddc77755
    Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.06s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.61s
      Running unittests src/lib.rs (target/debug/deps/sbf_app-0d809b18fe1afec8)
 
 running 0 tests
@@ -27,29 +27,30 @@ test export_names_options_and_errors ... ok
 test volume_and_camera_guards ... ok
 test snapshots_match_live_and_playback_without_dancer ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
 
      Running tests/navigation_e3.rs (target/debug/deps/navigation_e3-d63eee7ffbf234ae)
 
 running 2 tests
-test navigation_gestures_and_clamps ... ok
 test pixel_scroll_orbits_and_shift_scroll_pans ... ok
+test navigation_gestures_and_clamps ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
      Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
 
-running 8 tests
+running 9 tests
 test failure_and_same_camera_guard ... ok
-test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
 test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
 test rapid_restart_never_overwrites_a_source_log ... ok
 test missing_marks_can_be_copied_once ... ok
 test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
 test stop_and_drop_terminate_process_group ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
 test opened_without_frames_times_out ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.05s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.06s
 
      Running tests/transport_e3.rs (target/debug/deps/transport_e3-b59be89740a73f8c)
 
@@ -59,7 +60,17 @@ test camera_listing_handles_tabs_and_bad_rows ... ok
 test transport_record_stop_and_playback_controls ... ok
 test takes_are_newest_first_and_bad_files_stay_visible ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.58s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+     Running tests/view_input_e3.rs (target/debug/deps/view_input_e3-9f56d6829a33dba4)
+
+running 4 tests
+test pinch_needs_shift_and_panels_and_buttons_do_not_navigate ... ok
+test clicking_view_leaves_keyboard_shortcuts_available ... ok
+test primary_drag_orbits_secondary_and_modifier_drag_pan ... ok
+test trackpad_needs_shift_and_option_changes_orbit_to_pan ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 
      Running unittests src/lib.rs (target/debug/deps/sbf_core-9755b778353bc809)
 
@@ -73,13 +84,13 @@ running 8 tests
 test contract_defaults ... ok
 test pose_rejects_hostile_packets_and_tracks_velocity ... ok
 test record_seek_and_timeline_are_exact_in_both_modes ... ok
-test free_align_locked_camera_and_synthetic ... ok
-test settings_validation_and_json ... ok
 test recording_refuses_grid_change_and_take_rejects_corruption ... ok
+test settings_validation_and_json ... ok
+test free_align_locked_camera_and_synthetic ... ok
 test udp_receiver_keeps_latest_and_counts_rejections ... ok
 test lattice_geometry_modes_and_parallel_identity ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.11s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
 
      Running unittests src/lib.rs (target/debug/deps/sbf_export-5b3de62870d05c7d)
 
@@ -101,7 +112,7 @@ test validation_and_empty_selection ... ok
 test surface_sphere_volume_is_reasonable ... ok
 test large_snapshot_streams_without_unbounded_geometry ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.61s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.99s
 
    Doc-tests sbf_app
 

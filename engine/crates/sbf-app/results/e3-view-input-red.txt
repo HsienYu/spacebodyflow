@@ -1,0 +1,10 @@
+Running as unit: run-p2600921-i11000319.scope; invocation ID: a2b8b22550254aa8b795195c7f6754dd
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0432]: unresolved import `sbf_app::draw_view_controls`
+ --> crates/sbf-app/tests/view_input_e3.rs:2:27
+  |
+2 | use sbf_app::{ViewCamera, draw_view_controls};
+  |                           ^^^^^^^^^^^^^^^^^^ no `draw_view_controls` in the root
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "view_input_e3") due to 1 previous error
