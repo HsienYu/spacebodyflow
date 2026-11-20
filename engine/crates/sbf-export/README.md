@@ -1,0 +1,9 @@
+# sbf-export
+
+Exports a validated lattice `Snapshot` to binary PLY, GLB, cube STL, or closed surface STL. `Snapshot` is independent of the simulation crate; the app fills it from its current timeline state. All functions write to `&mut impl Write` and return `ExportCounts` (`dots`, `vertices`, `triangles`). A `BufWriter<File>` provides path output. They reject empty selections before writing.
+
+`Selection::All` exports every dot. `Selection::Displaced { threshold_m: None }` selects dots with displacement strictly above 10% of spacing. PLY records position, velocity and displacement magnitude in metres and metres per second. GLB has one `POINTS` primitive; `POSITION` uses the volume frame directly (X to X, Y to Y, Z to Z, Y up, metres). `COLOR_0` is grayscale displacement divided by the largest displacement in the selection. STL uses millimetres. Cube edges default to 25% of spacing.
+
+The surface exporter constructs a padded scalar grid around the selected dots. The field is `1 - distance / radius` and the default radius is 1.5 spacings with iso level zero. It extracts exposed faces of thresholded cells as a cubical isosurface, then closes diagonal cell contacts to avoid four faces on one edge. It is watertight and outward oriented but has a stepped appearance; it uses cubical faces rather than marching cubes. Grid resolution is 0.25 spacing up to 10,000 selected dots, 0.5 spacing up to 100,000, and spacing above that to bound memory. The result is an approximation of the implicit field, so small features can vanish at coarse resolution.
+
+From `engine/`, run `CARGO_BUILD_JOBS=4 systemd-run --user --scope -p CPUQuota=300% cargo test -p sbf-export`. Results and benchmark data are in `results/`; the benchmark command is `CARGO_BUILD_JOBS=4 systemd-run --user --scope -p CPUQuota=300% cargo run --release -p sbf-export --example benchmark`.

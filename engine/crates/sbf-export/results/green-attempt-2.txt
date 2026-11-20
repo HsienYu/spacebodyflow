@@ -1,0 +1,30 @@
+Running as unit: run-p2001837-i10377345.scope; invocation ID: 03615f4abc6a4e9881e5e64e0839f77b
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
+
+running 8 tests
+test glb_header_chunks_and_accessors ... ok
+test no_surface_for_too_small_effective_radius ... ok
+test ply_binary_round_trip ... ok
+test stl_cubes_are_mm_and_twelve_triangles_each ... ok
+test surface_single_dot_radius_and_boundary ... ok
+test validation_and_empty_selection ... ok
+test surface_sphere_volume_is_reasonable ... FAILED
+test large_snapshot_streams_without_unbounded_geometry ... ok
+
+failures:
+
+---- surface_sphere_volume_is_reasonable stdout ----
+
+thread 'surface_sphere_volume_is_reasonable' (2002054) panicked at crates/sbf-export/tests/exports.rs:156:5:
+sphere volume relative error 0.3198511662194349
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    surface_sphere_volume_is_reasonable
+
+test result: FAILED. 7 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 17.93s
+
+error: test failed, to rerun pass `-p sbf-export --test exports`

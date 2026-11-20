@@ -1,0 +1,28 @@
+Running as unit: run-p2020600-i10445789.scope; invocation ID: 477090872fb34e42b3d21f9dc74eba27
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/sbf_export-f49eed285f3ed49f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
+
+running 8 tests
+test no_surface_for_too_small_effective_radius ... ok
+test glb_header_chunks_and_accessors ... ok
+test ply_binary_round_trip ... ok
+test stl_cubes_are_mm_and_twelve_triangles_each ... ok
+test surface_single_dot_radius_and_boundary ... ok
+test validation_and_empty_selection ... ok
+test surface_sphere_volume_is_reasonable ... ok
+test large_snapshot_streams_without_unbounded_geometry ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.81s
+
+   Doc-tests sbf_export
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
