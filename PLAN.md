@@ -129,9 +129,9 @@ Engine work is kept product code: full TDD (Section 5). Two-camera sensing is hy
 
 ### Tasks
 
-- [todo] S1 two-camera sensing (`sensing/`, `tests/sensing/`, `tests/manual/two-camera.md`): spec `docs/specs/s1-two-camera-sensing.md`.
+- [todo] S1 two-camera sensing (`sensing/`, `tests/sensing/`, `tests/manual/two-camera.md`): spec `docs/specs/s1-two-camera-sensing.md`. Code merged 2026-11-20 (9631e43): 17 synthetic tests rerun green by the coordinator; the Swift capture helper builds on the Mac and lists the built-in camera, the iPhone (Continuity) and virtual cameras by name and uniqueID (deprecated `devices(for:)` API, works on macOS 27.2.1). Stays [todo] until the user runs the manual protocol. Worker deviations: red run was a collection error; the UDP end-to-end and bone-analysis tests were written after their code; `tests/sensing/README.md` is thinner than Section 5 asks. Pipe capture: AVFoundation drops late frames while the pipe is full, so a frame can be about one period old when read; latency is measured from arrival in Python and excludes that.
 - [todo] E1 engine core (`engine/crates/sbf-core`): spec `docs/specs/e1-engine-core.md`.
-- [todo] X1 export (`engine/crates/sbf-export`): spec `docs/specs/x1-export.md`.
+- [todo] X1 export (`engine/crates/sbf-export`): spec `docs/specs/x1-export.md`. First delivery e597963: 8 tests rerun green; the closed surface was cubical (stepped) with a 30 % sphere-volume tolerance, so a follow-up (dispatch `ctx_ac27913001c7`) asks for a smooth, watertight default (marching tetrahedra or surface nets), blocky kept as an option, and a 5 % bound.
 - [todo] Cross-vendor review of S1, E1, X1 (Claude Opus 5.5 high, since Codex writes them).
 - [todo] E2 app (`engine/crates/sbf-app`): window, volume and dancer settings, Free/Locked, record, timeline with jog/shuttle, export dialog, Mac launcher. Spec written after E1 and X1 merge, against their real APIs.
 - [todo] User runs `tests/manual/two-camera.md` on the Mac with taped marks and two cameras; results recorded here.
