@@ -1,0 +1,9 @@
+Running as unit: run-p2496857-i10885501.scope; invocation ID: b4871ed2c96a4150bb08f1a20e97a95c
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.01s
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 1 test
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 6 filtered out; finished in 2.03s

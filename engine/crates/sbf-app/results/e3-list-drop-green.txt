@@ -1,0 +1,9 @@
+Running as unit: run-p2504660-i10893822.scope; invocation ID: 89f2962cbc134875b61e2bac0cbb67db
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.17s
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 1 test
+test drop_terminates_slow_camera_listing ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 2.03s

@@ -1,0 +1,73 @@
+Running as unit: run-p2409776-i10831102.scope; invocation ID: d5ab6418b62241979a0329f425133ab3
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0433]: cannot find `TopBottomPanel` in `egui`
+   --> crates/sbf-app/src/main.rs:128:19
+    |
+128 |             egui::TopBottomPanel::bottom("transport").min_height(150.0).show(ctx, |ui| app.transport_bar(ui, Instant::now()));
+    |                   ^^^^^^^^^^^^^^ could not find `TopBottomPanel` in `egui`
+
+error[E0433]: cannot find `SidePanel` in `egui`
+   --> crates/sbf-app/src/main.rs:129:19
+    |
+129 |             egui::SidePanel::left("controls").default_width(280.0).show(ctx, |ui| {
+    |                   ^^^^^^^^^ could not find `SidePanel` in `egui`
+
+error[E0433]: cannot find `TopBottomPanel` in `egui`
+   --> crates/sbf-app/src/main.rs:724:19
+    |
+724 |             egui::TopBottomPanel::bottom("transport").min_height(150.0).show(ctx, |ui| self.transport_bar(ui, now));
+    |                   ^^^^^^^^^^^^^^ could not find `TopBottomPanel` in `egui`
+
+error[E0433]: cannot find `SidePanel` in `egui`
+   --> crates/sbf-app/src/main.rs:725:19
+    |
+725 |             egui::SidePanel::left("controls").default_width(280.0).show(ctx, |ui| {
+    |                   ^^^^^^^^^ could not find `SidePanel` in `egui`
+
+error[E0599]: no method named `run` found for struct `egui::Context` in the current scope
+   --> crates/sbf-app/src/main.rs:119:26
+    |
+119 |     let mut output = ctx.run(
+    |                      ----^^^
+    |
+help: there is a method `run_ui` with a similar name
+    |
+119 |     let mut output = ctx.run_ui(
+    |                             +++
+
+error[E0599]: no method named `run` found for struct `egui::Context` in the current scope
+   --> crates/sbf-app/src/main.rs:723:30
+    |
+723 |         let mut output = ctx.run(input, |ctx| {
+    |                          ----^^^
+    |
+help: there is a method `run_ui` with a similar name
+    |
+723 |         let mut output = ctx.run_ui(input, |ctx| {
+    |                                 +++
+
+error[E0599]: no method named `wants_keyboard_input` found for struct `egui::Context` in the current scope
+    --> crates/sbf-app/src/main.rs:1056:34
+     |
+1056 |                 if self.egui_ctx.wants_keyboard_input() { return; }
+     |                                  ^^^^^^^^^^^^^^^^^^^^
+     |
+help: there is a method `egui_wants_keyboard_input` with a similar name
+     |
+1056 |                 if self.egui_ctx.egui_wants_keyboard_input() { return; }
+     |                                  +++++
+
+error[E0499]: cannot borrow `*self` as mutable more than once at a time
+   --> crates/sbf-app/src/main.rs:541:55
+    |
+534 |                 if let Some(s) = &mut self.supervisor {
+    |                                  -------------------- first mutable borrow occurs here
+...
+541 |                     if ui.button("Start").clicked() { self.start_cameras(); }
+    |                                                       ^^^^ second mutable borrow occurs here
+542 |                     if ui.button("Stop").clicked() { s.stop(); }
+    |                                                      - first borrow later used here
+
+Some errors have detailed explanations: E0433, E0499, E0599.
+For more information about an error, try `rustc --explain E0433`.
+error: could not compile `sbf-app` (bin "sbf-app") due to 8 previous errors

@@ -59,46 +59,34 @@ struct Line {
     pos: [f32; 4],
     color: [f32; 4],
 }
-#[derive(Clone, Copy)]
-pub struct Camera {
-    pub yaw: f32,
-    pub pitch: f32,
-    pub distance: f32,
-    pub pan: [f32; 3],
-}
-impl Default for Camera {
-    fn default() -> Self {
-        Self {
-            yaw: 35.0,
-            pitch: 22.0,
-            distance: 11.5,
-            pan: [0.0; 3],
-        }
-    }
-}
-impl Camera {
-    pub fn eye(&self, volume: [f32; 3]) -> Vec3 {
-        let (sy, cy) = self.yaw.to_radians().sin_cos();
-        let (sp, cp) = self.pitch.to_radians().sin_cos();
+pub use sbf_app::ViewCamera as Camera;
+fn camera_uniform(
+    camera: &Camera,
+    w: u32,
+    h: u32,
+    style: DotStyle,
+    volume: [f32; 3],
+) -> CameraUniform {
+    let (sy, cy) = camera.yaw.to_radians().sin_cos();
+    let (sp, cp) = camera.pitch.to_radians().sin_cos();
+    let eye = {
         Vec3::from_array(volume) * 0.5
-            + Vec3::from_array(self.pan)
-            + self.distance * Vec3::new(sy * cp, sp, cy * cp)
-    }
-    fn uniform(&self, w: u32, h: u32, style: DotStyle, volume: [f32; 3]) -> CameraUniform {
-        let target = Vec3::from_array(volume) * 0.5 + Vec3::from_array(self.pan);
-        let view = Mat4::look_at_rh(self.eye(volume), target, Vec3::Y);
-        let proj = Mat4::perspective_rh(
-            50.0f32.to_radians(),
-            w as f32 / h.max(1) as f32,
-            0.05,
-            100.0,
-        );
-        CameraUniform {
-            matrix: (proj * view).to_cols_array_2d(),
-            viewport: [w as f32, h as f32],
-            pad: [0.0; 2],
-            dot_style: [style.rest_opacity, style.dot_size, 0.0, 0.0],
-        }
+            + Vec3::from_array(camera.pan)
+            + camera.distance * Vec3::new(sy * cp, sp, cy * cp)
+    };
+    let target = Vec3::from_array(volume) * 0.5 + Vec3::from_array(camera.pan);
+    let view = Mat4::look_at_rh(eye, target, Vec3::Y);
+    let proj = Mat4::perspective_rh(
+        50.0f32.to_radians(),
+        w as f32 / h.max(1) as f32,
+        0.05,
+        100.0,
+    );
+    CameraUniform {
+        matrix: (proj * view).to_cols_array_2d(),
+        viewport: [w as f32, h as f32],
+        pad: [0.0; 2],
+        dot_style: [style.rest_opacity, style.dot_size, 0.0, 0.0],
     }
 }
 pub struct Renderer {
@@ -370,7 +358,13 @@ impl Renderer {
         self.queue.write_buffer(
             &self.camera_buffer,
             0,
-            bytemuck::bytes_of(&camera.uniform(self.width, self.height, style, volume)),
+            bytemuck::bytes_of(&camera_uniform(
+                &camera,
+                self.width,
+                self.height,
+                style,
+                volume,
+            )),
         );
         let lines = scene_lines(caps, volume, marker);
         let line_buf = self

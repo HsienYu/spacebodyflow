@@ -1,0 +1,25 @@
+Running as unit: run-p2479850-i10780459.scope; invocation ID: a1335b7719bc44fcad6104a9f18e6ec7
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 1 test
+test rapid_restart_never_overwrites_a_source_log ... FAILED
+
+failures:
+
+---- rapid_restart_never_overwrites_a_source_log stdout ----
+
+thread 'rapid_restart_never_overwrites_a_source_log' (2479929) panicked at crates/sbf-app/tests/sensing_e3.rs:152:5:
+assertion `left != right` failed
+  left: "/tmp/sbf-e3-sensing-2479928-rapid_restart_never_overwrites_a_source_log/engine/logs/sensing-1795209974Z.log"
+ right: "/tmp/sbf-e3-sensing-2479928-rapid_restart_never_overwrites_a_source_log/engine/logs/sensing-1795209974Z.log"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    rapid_restart_never_overwrites_a_source_log
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

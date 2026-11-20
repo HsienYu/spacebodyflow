@@ -1,8 +1,11 @@
 mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
-    AppState, ExportOptions, Format, Shuttle, dancer_position_label, default_export_path,
-    export_to_path, input_space_label, load_settings, packet_age_label, save_settings,
+    AppState, ExportOptions, Format, Shuttle, TakeEntry, TransportAction, TransportKey,
+    ViewGesture, dancer_position_label, default_export_path, export_to_path, input_space_label,
+    key_action, list_takes, load_settings, packet_age_label, save_settings,
+    sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
+    take_label,
 };
 use sbf_core::{
     pose::{Joint, Packet, Space, UdpPoseReceiver},
@@ -17,6 +20,7 @@ use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
 };
 
@@ -25,16 +29,40 @@ fn main() -> Result<(), String> {
     if args.len() == 3 && args[1] == "--screenshot" {
         return screenshots(PathBuf::from(&args[2]));
     }
-    if args.len() != 1 && !(args.len() == 3 && args[1] == "--spacing") {
-        return Err("usage: sbf-app [--screenshot DIR] [--spacing METRES]".into());
+    let mut cam_a = None;
+    let mut cam_b = None;
+    let mut spacing = None;
+    let mut i = 1;
+    while i < args.len() {
+        if i + 1 >= args.len() {
+            return Err(format!("{} needs a value", args[i]));
+        }
+        match args[i].as_str() {
+            "--cam-a" => cam_a = Some(args[i + 1].clone()),
+            "--cam-b" => cam_b = Some(args[i + 1].clone()),
+            "--spacing" => {
+                spacing = Some(args[i + 1].parse::<f32>().map_err(|_| "invalid spacing")?)
+            }
+            _ => return Err(format!("Unknown option: {}", args[i])),
+        }
+        i += 2;
+    }
+    if cam_a.is_some() != cam_b.is_some() {
+        return Err("Both --cam-a and --cam-b are required".into());
     }
     let (mut settings, message) = load_settings(&PathBuf::from("settings.json"));
-    if args.len() == 3 {
-        settings.spacing_m = args[2].parse().map_err(|_| "invalid spacing")?;
+    if let Some(spacing) = spacing {
+        settings.spacing_m = spacing;
         settings.validate()?;
     }
     let state = AppState::new(settings)?;
     let mut app = App::new(state);
+    if let (Some(a), Some(b)) = (cam_a, cam_b) {
+        app.selected_a = a;
+        app.selected_b = b;
+        app.set_input_mode(InputMode::Cameras);
+        app.start_cameras();
+    }
     if let Some(m) = message {
         app.status = m;
     }
@@ -42,12 +70,24 @@ fn main() -> Result<(), String> {
     event_loop.set_control_flow(ControlFlow::Wait);
     event_loop.run_app(&mut app).map_err(|e| e.to_string())
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputMode {
+    Synthetic,
+    Cameras,
+    External,
+}
 fn utc_stamp() -> String {
-    SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-        .to_string()
+        .unwrap_or_default();
+    let date = std::process::Command::new("date")
+        .args(["-u", "+%Y%m%dT%H%M%S"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_else(|| now.as_secs().to_string());
+    format!("{date}-{:09}Z", now.subsec_nanos())
 }
 fn screenshot_pose(frame: u64, x: f32, z: f32) -> Packet {
     let points = [
@@ -97,14 +137,19 @@ fn screenshot_app(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
-                egui::vec2(1200.0, 1400.0),
+                egui::vec2(1280.0, 800.0),
             )),
             ..Default::default()
         },
         |ui| {
-            ui.set_max_width(310.0);
-            egui::Frame::window(ui.style())
-                .show(ui, |ui| app.panels(ui, Instant::now(), Some(expand)));
+            egui::Panel::bottom("transport").min_size(150.0).show(ui, |ui| app.transport_bar(ui, Instant::now()));
+            egui::Panel::left("controls").default_size(280.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| app.panels(ui, Instant::now(), Some(expand)));
+            });
+            egui::CentralPanel::no_frame().show(ui, |ui| {
+                ui.horizontal(|ui| { for label in ["+", "-", "Front", "Top", "Side", "Perspective"] { let _ = ui.button(label); } });
+                ui.label("Drag orbit · right/middle or modifier drag pan · scroll orbit · Shift scroll pan · pinch zoom");
+            });
         },
     );
     let jobs = ctx.tessellate(output.shapes, 1.0);
@@ -116,7 +161,7 @@ fn screenshot_app(
         }
     }
     let screen = egui_wgpu::ScreenDescriptor {
-        size_in_pixels: [1200, 1400],
+        size_in_pixels: [1280, 800],
         pixels_per_point: 1.0,
     };
     let (lat, caps, settings) = if let Some(t) = &app.state.timeline {
@@ -162,11 +207,8 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
     settings.spacing_m = 0.2;
     let seed = AppState::new(settings.clone())?;
     let dots = render::dots(seed.engine.lattice());
-    let mut renderer = pollster::block_on(Renderer::new(1200, 1400, &dots, None))?;
-    for (mode, name) in [
-        (PlacementMode::Free, "live-free.png"),
-        (PlacementMode::Locked, "live-locked.png"),
-    ] {
+    let mut renderer = pollster::block_on(Renderer::new(1280, 800, &dots, None))?;
+    for (mode, name) in [(PlacementMode::Free, "live-synthetic.png")] {
         settings.placement = mode;
         let mut state = AppState::new(settings.clone())?;
         state
@@ -181,25 +223,71 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         app.last_packet_at = Some(Instant::now());
         app.packet_rate = 60.0;
         app.accepted = 2;
-        app.synthetic = false;
-        screenshot_app(&mut renderer, &mut app, &dir.join(name), "all")?;
+        app.synthetic = true;
+        screenshot_app(&mut renderer, &mut app, &dir.join(name), "Display")?;
     }
     settings.placement = PlacementMode::Free;
     let mut state = AppState::new(settings)?;
     state.engine.start_recording()?;
-    for i in 0..120 {
+    state.recording = true;
+    for i in 0..60 {
         state.engine.step_synthetic(i as f32 * FIXED_DT);
     }
+    let mut recording_app = App::new(state);
+    screenshot_app(
+        &mut renderer,
+        &mut recording_app,
+        &dir.join("recording.png"),
+        "Display",
+    )?;
+    recording_app.receiver = None;
+    let mut state = recording_app.state;
     let take = state.engine.stop_recording()?;
+    state.recording = false;
     state.timeline = Some(sbf_core::Timeline::new(take)?);
-    state.timeline.as_mut().unwrap().seek_step(60)?;
+    state.timeline.as_mut().unwrap().seek_step(30)?;
     let mut app = App::new(state);
     app.status = "Playback: middle of recorded take".into();
     screenshot_app(
         &mut renderer,
         &mut app,
         &dir.join("playback-middle.png"),
-        "Timeline",
+        "Display",
+    )?;
+    app.receiver = None;
+    let root = std::env::temp_dir().join(format!("sbf-e3-screenshot-stub-{}", std::process::id()));
+    std::fs::create_dir_all(root.join("sensing")).map_err(|e| e.to_string())?;
+    let stub = root.join("sensing/run-mac.sh");
+    std::fs::write(
+        &stub,
+        "#!/bin/sh\necho 'Camera initialization failed' >&2\nexit 2\n",
+    )
+    .map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?;
+    }
+    let mut error_app = App::new(AppState::new(Settings::default())?);
+    error_app.supervisor = Some(SensingSupervisor::new(root)?);
+    error_app.selected_a = "A".into();
+    error_app.selected_b = "B".into();
+    error_app.set_input_mode(InputMode::Cameras);
+    error_app.start_cameras();
+    for _ in 0..100 {
+        error_app.supervisor.as_mut().unwrap().poll();
+        if error_app.supervisor.as_ref().unwrap().phase() == SourcePhase::Error {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    error_app.status = error_app.supervisor.as_ref().unwrap().message().to_string();
+    screenshot_app(
+        &mut renderer,
+        &mut error_app,
+        &dir.join("input-error.png"),
+        "Display",
     )?;
     let out = std::env::temp_dir().join(format!(
         "sbf-app-screenshot-{}.ply",
@@ -221,7 +309,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         &mut renderer,
         &mut app,
         &dir.join("export-result.png"),
-        "Export",
+        "Display",
     )?;
     println!(
         "export={} dots={} bytes={}",
@@ -281,13 +369,19 @@ struct App {
     packet_rate: f32,
     last_stats_packets: u64,
     synthetic: bool,
+    input_mode: InputMode,
+    supervisor: Option<SensingSupervisor>,
+    selected_a: String,
+    selected_b: String,
+    selected_take: String,
+    recording_start_step: usize,
     show_dancer: bool,
     camera: Camera,
     style: DotStyle,
     shuttle: Shuttle,
     status: String,
-    take_path: String,
     recent: Vec<PathBuf>,
+    take_entries: Vec<TakeEntry>,
     export_options: ExportOptions,
     export_path: String,
     export_rx: Option<mpsc::Receiver<Result<String, String>>>,
@@ -311,23 +405,22 @@ struct App {
     dropped_since_stats: bool,
     drag: Option<MouseButton>,
     cursor: Option<(f64, f64)>,
+    view_rect: egui::Rect,
+    modifiers: ModifiersState,
 }
 impl App {
     fn new(state: AppState) -> Self {
         let draft = state.engine.settings().clone();
         let style = DotStyle::for_spacing(draft.spacing_m);
         let export_options = ExportOptions::ui_defaults(draft.spacing_m).0;
-        let mut recent: Vec<PathBuf> = std::fs::read_dir("takes")
-            .ok()
-            .into_iter()
-            .flatten()
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.extension().is_some_and(|e| e == "sbftake"))
-            .collect();
-        recent.sort();
-        recent.reverse();
+        let take_entries = list_takes(&PathBuf::from("takes")).unwrap_or_default();
+        let recent = take_entries.iter().map(|e| e.path.clone()).collect();
         let (receiver, status) = match UdpPoseReceiver::bind(&draft.pose_listen_addr) {
             Ok(r) => (Some(r), String::new()),
+            Err(e) => (None, e),
+        };
+        let (supervisor, root_error) = match locate_root().and_then(SensingSupervisor::new) {
+            Ok(s) => (Some(s), String::new()),
             Err(e) => (None, e),
         };
         Self {
@@ -348,9 +441,19 @@ impl App {
             camera: Camera::default(),
             style,
             shuttle: Shuttle::default(),
-            status,
-            take_path: String::new(),
+            status: if status.is_empty() {
+                root_error
+            } else {
+                status
+            },
+            input_mode: InputMode::Synthetic,
+            supervisor,
+            selected_a: String::new(),
+            selected_b: String::new(),
+            selected_take: String::new(),
+            recording_start_step: 0,
             recent,
+            take_entries,
             export_options,
             export_path: String::new(),
             export_rx: None,
@@ -374,6 +477,8 @@ impl App {
             dropped_since_stats: false,
             drag: None,
             cursor: None,
+            view_rect: egui::Rect::NOTHING,
+            modifiers: ModifiersState::empty(),
         }
     }
     fn persist(&mut self) {
@@ -403,8 +508,339 @@ impl App {
                 self.status = format!("Playback: {}", path.display());
                 self.recent.insert(0, path);
             }
+            Err(e) => {
+                self.state.timeline = None;
+                self.status = e;
+            }
+        }
+    }
+    fn do_transport(&mut self, action: TransportAction) {
+        if matches!(
+            action,
+            TransportAction::Record | TransportAction::RecordToggle
+        ) && !self.state.recording
+        {
+            self.recording_start_step = self.state.engine.step_index();
+        }
+        match self.state.transport(action) {
+            Ok(Some(take)) => {
+                let duration_seconds = take.duration_seconds();
+                let dir = PathBuf::from("takes");
+                let path = dir.join(format!("{}.sbftake", utc_stamp()));
+                let result = std::fs::create_dir_all(&dir)
+                    .and_then(|_| std::fs::File::create_new(&path))
+                    .map_err(|e| e.to_string())
+                    .and_then(|f| take.save(f));
+                match result {
+                    Ok(()) => {
+                        self.status = format!("Saved {}", path.display());
+                        self.recent.insert(0, path.clone());
+                        let label = take_label(
+                            &path.file_stem().unwrap_or_default().to_string_lossy(),
+                            Some(duration_seconds),
+                        );
+                        self.take_entries.insert(
+                            0,
+                            TakeEntry {
+                                path,
+                                label,
+                                duration_seconds: Some(duration_seconds),
+                            },
+                        );
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
+            Ok(None) => {
+                self.status = if self.state.recording {
+                    "Recording".into()
+                } else {
+                    "Ready".into()
+                }
+            }
             Err(e) => self.status = e,
         }
+    }
+    fn set_input_mode(&mut self, mode: InputMode) {
+        if self.input_mode == mode {
+            return;
+        }
+        if let Some(s) = &mut self.supervisor {
+            s.stop();
+        }
+        self.input_mode = mode;
+        self.synthetic = mode == InputMode::Synthetic;
+        self.last_packet = None;
+        self.last_packet_at = None;
+        if mode == InputMode::Cameras && self.selected_a.is_empty() && self.selected_b.is_empty() {
+            if let Some(s) = &mut self.supervisor {
+                if let Err(e) = s.refresh() {
+                    self.status = e;
+                }
+            }
+        }
+    }
+    fn start_cameras(&mut self) {
+        if let Some(s) = &mut self.supervisor {
+            if let Err(e) = s.start(
+                &self.selected_a,
+                &self.selected_b,
+                &self.draft.pose_listen_addr,
+            ) {
+                self.status = e;
+            }
+        } else {
+            self.status = "sensing/run-mac.sh is unavailable; set SBF_ROOT".into();
+        }
+    }
+    fn view_button(&mut self, label: &str) {
+        match label {
+            "+" => self.camera.apply(ViewGesture::Zoom(1.0)),
+            "-" => self.camera.apply(ViewGesture::Zoom(-1.0)),
+            "Front" => {
+                self.camera.yaw = 0.0;
+                self.camera.pitch = 0.0;
+            }
+            "Top" => self.camera.pitch = 85.0,
+            "Side" => {
+                self.camera.yaw = 90.0;
+                self.camera.pitch = 0.0;
+            }
+            _ => self.camera = Camera::default(),
+        }
+    }
+    fn transport_bar(&mut self, ui: &mut egui::Ui, now: Instant) {
+        let timeline_width = (ui.ctx().content_rect().width() - 190.0).max(300.0);
+        ui.horizontal(|ui| {
+            let (seconds, duration) = if let Some(t) = &self.state.timeline {
+                (t.step_index() as f64 / 60.0, t.duration_seconds())
+            } else {
+                let elapsed = if self.state.recording {
+                    self.state
+                        .engine
+                        .step_index()
+                        .saturating_sub(self.recording_start_step) as f64
+                        / 60.0
+                } else {
+                    0.0
+                };
+                (elapsed, elapsed.max(1.0))
+            };
+            ui.monospace(format!(
+                "{:02}:{:04.1}",
+                (seconds / 60.0) as u32,
+                seconds % 60.0
+            ));
+            let mut seek = seconds;
+            let slider = ui
+                .scope(|ui| {
+                    ui.style_mut().spacing.slider_width = timeline_width;
+                    ui.add(egui::Slider::new(&mut seek, 0.0..=duration).show_value(false))
+                })
+                .inner;
+            if slider.changed() {
+                if let Some(t) = &mut self.state.timeline {
+                    if let Err(e) = t.seek_seconds(seek) {
+                        self.status = e;
+                    }
+                }
+            }
+            ui.monospace(format!(
+                "{:02}:{:04.1}",
+                (duration / 60.0) as u32,
+                duration % 60.0
+            ));
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Input:");
+            egui::ComboBox::from_id_salt("input-mode")
+                .selected_text(match self.input_mode { InputMode::Synthetic => "Synthetic dancer", InputMode::Cameras => "Cameras", InputMode::External => "External" })
+                .show_ui(ui, |ui| {
+                    for (mode, label) in [(InputMode::Synthetic, "Synthetic dancer"), (InputMode::Cameras, "Cameras"), (InputMode::External, "External")] {
+                        if ui.selectable_label(self.input_mode == mode, label).clicked() { self.set_input_mode(mode); }
+                    }
+                });
+            if self.input_mode == InputMode::Cameras {
+                if let Some(s) = &mut self.supervisor {
+                    for (label, selected) in [("A", &mut self.selected_a), ("B", &mut self.selected_b)] {
+                        egui::ComboBox::from_id_salt(format!("camera-{label}"))
+                            .selected_text(s.cameras().iter().find(|c| c.id == *selected).map(|c| c.name.as_str()).unwrap_or(if selected.is_empty() { "Select" } else { selected.as_str() }))
+                            .show_ui(ui, |ui| { for c in s.cameras() { ui.selectable_value(selected, c.id.clone(), &c.name).on_hover_text(&c.id); } });
+                    }
+                    if ui.button("Refresh").clicked() { if let Err(e) = s.refresh() { self.status = e; } }
+                    if ui.button("Start").clicked() { if let Err(e) = s.start(&self.selected_a, &self.selected_b, &self.draft.pose_listen_addr) { self.status = e; } }
+                    if ui.button("Stop").clicked() { s.stop(); }
+                    if ui.button("Calibrate").clicked() { if let Err(e) = s.calibrate(&self.selected_a, &self.selected_b) { self.status = e; } }
+                    if !s.message().is_empty() { ui.label(format!("{:?}: {}", s.phase(), s.message())); }
+                    if s.phase() == SourcePhase::Error {
+                        egui::CollapsingHeader::new("Source log").default_open(true).show(ui, |ui| { ui.monospace(s.log_tail()); });
+                    }
+                    if self.status.contains("marks-example") && ui.button("Copy marks example").clicked() {
+                        match locate_root().and_then(|r| copy_marks(&r)) { Ok(()) => self.status = "Copied sensing/marks.json; edit floor coordinates before calibration".into(), Err(e) => self.status = e }
+                    }
+                } else { ui.colored_label(egui::Color32::RED, "sensing/run-mac.sh missing"); }
+            }
+            let phase = self.supervisor.as_ref().map(|s| s.phase()).unwrap_or(SourcePhase::Stopped);
+            let color = match phase { SourcePhase::Live => egui::Color32::GREEN, SourcePhase::Error => egui::Color32::RED, SourcePhase::Preparing | SourcePhase::Calibrating => egui::Color32::YELLOW, _ => egui::Color32::GRAY };
+            ui.colored_label(color, if self.input_mode == InputMode::Cameras { format!("{:?}", phase) } else if self.input_mode == InputMode::External { "External".into() } else { "Synthetic".into() });
+            if self.input_mode == InputMode::Cameras {
+                if let Some(fps) = self.supervisor.as_ref().and_then(|s| s.pair_fps()) { ui.label(format!("pair {fps:.1} fps")); }
+            }
+            if self.input_mode == InputMode::External { ui.label(format!("{} ({})", self.source, input_space_label(self.space))); }
+            ui.label(format!("{:.1} packets/s  age {}  rejected {}", self.packet_rate, packet_age_label(self.last_packet_at.map(|t| now.duration_since(t))), self.rejected));
+        });
+        ui.horizontal_wrapped(|ui| {
+            let rec = if self.state.recording {
+                egui::RichText::new("● REC").color(egui::Color32::RED)
+            } else {
+                egui::RichText::new("REC")
+            };
+            if ui
+                .add_enabled(
+                    self.state.transport_enabled(TransportAction::Record),
+                    egui::Button::new(rec),
+                )
+                .clicked()
+            {
+                self.do_transport(TransportAction::Record);
+            }
+            for (label, action) in [
+                ("|<", TransportAction::Start),
+                ("<|", TransportAction::StepBack),
+                (
+                    if self.state.timeline.as_ref().is_some_and(|t| t.is_playing()) {
+                        "PAUSE"
+                    } else {
+                        "PLAY"
+                    },
+                    TransportAction::PlayPause,
+                ),
+                ("STOP", TransportAction::Stop),
+                ("|>", TransportAction::StepForward),
+                (">|", TransportAction::End),
+            ] {
+                if ui
+                    .add_enabled(
+                        self.state.transport_enabled(action),
+                        egui::Button::new(label),
+                    )
+                    .clicked()
+                {
+                    self.do_transport(action);
+                }
+            }
+            if let Some(t) = &mut self.state.timeline {
+                let mut speed = self.shuttle.speed();
+                if ui
+                    .add(egui::Slider::new(&mut speed, -8.0..=8.0).text("Shuttle"))
+                    .changed()
+                {
+                    let _ = self.shuttle.set_speed(speed);
+                    let _ = t.set_speed(speed);
+                    if speed == 0.0 { t.pause() } else { t.play() }
+                }
+                ui.label(format!("{speed:.2}x"));
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Take:");
+            egui::ComboBox::from_id_salt("take-select")
+                .selected_text(if self.selected_take.is_empty() {
+                    "Choose take"
+                } else {
+                    self.take_entries
+                        .iter()
+                        .find(|e| e.path.display().to_string() == self.selected_take)
+                        .map(|e| e.label.as_str())
+                        .unwrap_or(&self.selected_take)
+                })
+                .show_ui(ui, |ui| {
+                    for e in &self.take_entries {
+                        ui.selectable_value(
+                            &mut self.selected_take,
+                            e.path.display().to_string(),
+                            &e.label,
+                        );
+                    }
+                });
+            if ui
+                .add_enabled(!self.state.recording, egui::Button::new("Open"))
+                .clicked()
+                && !self.selected_take.is_empty()
+            {
+                self.open_take(PathBuf::from(&self.selected_take));
+            }
+            if ui.button("Refresh takes").clicked() {
+                match list_takes(&PathBuf::from("takes")) {
+                    Ok(entries) => {
+                        self.recent = entries.iter().map(|e| e.path.clone()).collect();
+                        self.take_entries = entries;
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
+            if ui.button("Live").clicked() {
+                self.state.timeline = None;
+            }
+            ui.separator();
+            ui.label("Export:");
+            egui::ComboBox::from_id_salt("export-format")
+                .selected_text(self.export_options.format.label())
+                .show_ui(ui, |ui| {
+                    for (f, label) in [
+                        (Format::Ply, "PLY"),
+                        (Format::Glb, "glTF"),
+                        (Format::StlCubes, "STL cubes"),
+                        (Format::StlSurface, "STL surface"),
+                    ] {
+                        ui.selectable_value(&mut self.export_options.format, f, label);
+                    }
+                });
+            if ui
+                .add_enabled(self.export_rx.is_none(), egui::Button::new("Export"))
+                .clicked()
+            {
+                self.start_export();
+            }
+            egui::CollapsingHeader::new("Options").show(ui, |ui| {
+                ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
+                ui.checkbox(&mut self.export_options.blocky, "Blocky surface");
+                let spacing = self
+                    .state
+                    .timeline
+                    .as_ref()
+                    .map(|t| t.take().settings.spacing_m)
+                    .unwrap_or(self.state.engine.settings().spacing_m);
+                let shown = self.export_options.ui_values(spacing);
+                metric_option(
+                    ui,
+                    "Threshold",
+                    &mut self.export_options.threshold_m,
+                    shown.threshold_m,
+                    spacing * 0.1,
+                );
+                metric_option(
+                    ui,
+                    "Cube edge",
+                    &mut self.export_options.cube_edge_m,
+                    shown.cube_edge_m,
+                    spacing * 0.25,
+                );
+                metric_option(
+                    ui,
+                    "Surface radius",
+                    &mut self.export_options.surface_radius_m,
+                    shown.surface_radius_m,
+                    spacing * 1.5,
+                );
+                ui.add(
+                    egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99).text("Iso"),
+                );
+                ui.label("Destination:");
+                ui.text_edit_singleline(&mut self.export_path);
+            });
+        });
+        ui.label(&self.status);
     }
     fn start_export(&mut self) {
         if self.export_rx.is_some() {
@@ -455,6 +891,9 @@ impl App {
     }
     fn frame(&mut self) {
         let now = Instant::now();
+        if let Some(s) = &mut self.supervisor {
+            s.poll();
+        }
         let dt = now.duration_since(self.last_frame).as_secs_f32().min(0.1);
         self.last_frame = now;
         self.frames += 1;
@@ -531,9 +970,18 @@ impl App {
         let input = self.egui_state.as_mut().unwrap().take_egui_input(&window);
         let ctx = self.egui_ctx.clone();
         let mut output = ctx.run_ui(input, |ui| {
-            ui.set_max_width(290.0);
-            egui::Frame::window(ui.style()).show(ui, |ui| {
-                self.panels(ui, now, None);
+            egui::Panel::bottom("transport").min_size(150.0).show(ui, |ui| self.transport_bar(ui, now));
+            egui::Panel::left("controls").default_size(280.0).show(ui, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| self.panels(ui, now, None));
+            });
+            egui::CentralPanel::no_frame().show(ui, |ui| {
+                self.view_rect = ui.available_rect_before_wrap();
+                ui.horizontal(|ui| {
+                    for label in ["+", "-", "Front", "Top", "Side", "Perspective"] {
+                        if ui.button(label).clicked() { self.view_button(label); }
+                    }
+                });
+                ui.label("Drag orbit · right/middle or modifier drag pan · scroll orbit · Shift scroll pan · pinch zoom");
             });
         });
         self.egui_state
@@ -593,7 +1041,7 @@ impl App {
         }
         output.textures_delta.clear();
     }
-    fn panels(&mut self, ui: &mut egui::Ui, now: Instant, expand: Option<&str>) {
+    fn panels(&mut self, ui: &mut egui::Ui, _now: Instant, expand: Option<&str>) {
         ui.heading("SpaceBodyFlow");
         ui.label(&self.status);
         if self.state.timeline.is_none() && self.behind {
@@ -679,17 +1127,6 @@ impl App {
                     }
                 }
                 ui.label(format!(
-                    "Source: {} | space: {}",
-                    self.source,
-                    input_space_label(self.space)
-                ));
-                ui.label(format!(
-                    "{:.1} packets/s | age: {}",
-                    self.packet_rate,
-                    packet_age_label(self.last_packet_at.map(|t| now.duration_since(t)))
-                ));
-                ui.label(format!("Rejected: {} {}", self.rejected, self.last_reason));
-                ui.label(format!(
                     "Position: {}",
                     dancer_position_label(
                         self.state
@@ -699,26 +1136,6 @@ impl App {
                             .or_else(|| self.state.engine.dancer_position())
                     )
                 ));
-                ui.checkbox(&mut self.show_dancer, "Show dancer");
-            },
-        );
-        section(
-            ui,
-            "Input",
-            expand == Some("all") || expand == Some("Input"),
-            |ui| {
-                ui.checkbox(&mut self.synthetic, "Synthetic dancer");
-                ui.text_edit_singleline(&mut self.draft.pose_listen_addr);
-                if ui.button("Apply listen address").clicked() {
-                    self.receiver = None;
-                    match UdpPoseReceiver::bind(&self.draft.pose_listen_addr) {
-                        Ok(r) => {
-                            self.receiver = Some(r);
-                            self.apply();
-                        }
-                        Err(e) => self.status = e,
-                    }
-                }
             },
         );
         section(
@@ -748,155 +1165,17 @@ impl App {
         );
         section(
             ui,
-            "Record and takes",
-            expand == Some("all") || expand == Some("Record and takes"),
+            "Display",
+            expand == Some("all") || expand == Some("Display"),
             |ui| {
-                if !self.state.recording {
-                    if ui.button("Record").clicked() {
-                        match self.state.engine.start_recording() {
-                            Ok(()) => {
-                                self.state.recording = true;
-                                self.status = "Recording".into();
-                            }
-                            Err(e) => self.status = e,
-                        }
-                    }
-                } else if ui.button("Stop and save").clicked() {
-                    match self.state.engine.stop_recording() {
-                        Ok(t) => {
-                            self.state.recording = false;
-                            let dir = PathBuf::from("takes");
-                            let path = dir.join(format!("{}.sbftake", utc_stamp()));
-                            match std::fs::create_dir_all(&dir)
-                                .and_then(|_| std::fs::File::create(&path))
-                            {
-                                Ok(f) => match t.save(f) {
-                                    Ok(()) => {
-                                        self.status = format!("Saved {}", path.display());
-                                        self.recent.insert(0, path);
-                                    }
-                                    Err(e) => self.status = e,
-                                },
-                                Err(e) => self.status = e.to_string(),
-                            }
-                        }
-                        Err(e) => self.status = e,
-                    }
+                ui.checkbox(&mut self.show_dancer, "Show dancer");
+                if ui.button("Reset view").clicked() {
+                    self.camera = Camera::default();
                 }
-                ui.text_edit_singleline(&mut self.take_path);
-                if ui.button("Open take").clicked() {
-                    self.open_take(PathBuf::from(&self.take_path));
-                }
-                for p in self.recent.clone().iter().take(5) {
-                    if ui.button(p.display().to_string()).clicked() {
-                        self.open_take(p.clone());
-                    }
-                }
-                if self.state.timeline.is_some() && ui.button("Return to Live").clicked() {
-                    self.state.timeline = None;
-                }
-            },
-        );
-        if self.state.timeline.is_some() {
-            section(
-                ui,
-                "Timeline",
-                expand == Some("all") || expand == Some("Timeline"),
-                |ui| {
-                    let t = self.state.timeline.as_mut().unwrap();
-                    let mut sec = t.step_index() as f64 / 60.0;
-                    if ui
-                        .add(egui::Slider::new(&mut sec, 0.0..=t.duration_seconds()).text("Time s"))
-                        .changed()
-                    {
-                        if let Err(e) = t.seek_seconds(sec) {
-                            self.status = e;
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button("-1").clicked() {
-                            let _ = t.jog(-1);
-                        }
-                        if ui
-                            .button(if t.is_playing() { "Pause" } else { "Play" })
-                            .clicked()
-                        {
-                            if t.is_playing() { t.pause() } else { t.play() }
-                        }
-                        if ui.button("+1").clicked() {
-                            let _ = t.jog(1);
-                        }
-                    });
-                    let mut speed = self.shuttle.speed();
-                    if ui
-                        .add(egui::Slider::new(&mut speed, -8.0..=8.0).text("Speed"))
-                        .changed()
-                    {
-                        let _ = self.shuttle.set_speed(speed);
-                        let _ = t.set_speed(speed);
-                        t.play();
-                    }
-                    ui.label("J reverse, K pause, L forward");
-                },
-            );
-        }
-        section(
-            ui,
-            "Export",
-            expand == Some("all") || expand == Some("Export"),
-            |ui| {
-                for (f, label) in [
-                    (Format::Ply, "PLY"),
-                    (Format::Glb, "glTF"),
-                    (Format::StlCubes, "STL cubes"),
-                    (Format::StlSurface, "STL surface"),
-                ] {
-                    ui.selectable_value(&mut self.export_options.format, f, label);
-                }
-                ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
-                ui.checkbox(&mut self.export_options.blocky, "Blocky surface");
-                let spacing = self
-                    .state
-                    .timeline
-                    .as_ref()
-                    .map(|t| t.take().settings.spacing_m)
-                    .unwrap_or(self.state.engine.settings().spacing_m);
-                let shown = self.export_options.ui_values(spacing);
-                metric_option(
-                    ui,
-                    "Threshold",
-                    &mut self.export_options.threshold_m,
-                    shown.threshold_m,
-                    spacing * 0.1,
-                );
-                metric_option(
-                    ui,
-                    "Cube edge",
-                    &mut self.export_options.cube_edge_m,
-                    shown.cube_edge_m,
-                    spacing * 0.25,
-                );
-                metric_option(
-                    ui,
-                    "Surface radius",
-                    &mut self.export_options.surface_radius_m,
-                    shown.surface_radius_m,
-                    spacing * 1.5,
-                );
+                ui.add(egui::Slider::new(&mut self.style.dot_size, 0.4..=2.5).text("Dot size"));
                 ui.add(
-                    egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99)
-                        .text("Iso level"),
+                    egui::Slider::new(&mut self.style.rest_opacity, 0.0..=0.2).text("Rest opacity"),
                 );
-                ui.text_edit_singleline(&mut self.export_path);
-                if ui
-                    .add_enabled(
-                        self.export_rx.is_none(),
-                        egui::Button::new("Export current state"),
-                    )
-                    .clicked()
-                {
-                    self.start_export();
-                }
             },
         );
         section(
@@ -904,6 +1183,18 @@ impl App {
             "Settings",
             expand == Some("all") || expand == Some("Settings"),
             |ui| {
+                ui.label("Pose listen address");
+                ui.text_edit_singleline(&mut self.draft.pose_listen_addr);
+                if ui.button("Apply listen address").clicked() {
+                    self.receiver = None;
+                    match UdpPoseReceiver::bind(&self.draft.pose_listen_addr) {
+                        Ok(r) => {
+                            self.receiver = Some(r);
+                            self.apply();
+                        }
+                        Err(e) => self.status = e,
+                    }
+                }
                 if ui.button("Reset to defaults").clicked() {
                     self.draft = Settings::default();
                     self.apply();
@@ -913,11 +1204,6 @@ impl App {
                 }
             },
         );
-        if ui.button("Reset view").clicked() {
-            self.camera = Camera::default();
-        }
-        ui.add(egui::Slider::new(&mut self.style.dot_size, 0.4..=2.5).text("Dot size"));
-        ui.add(egui::Slider::new(&mut self.style.rest_opacity, 0.0..=0.2).text("Rest opacity"));
         ui.label(format!(
             "FPS {:.1} sim {:.2} ms render {:.2} ms",
             self.fps, self.sim_ms, self.render_ms
@@ -982,6 +1268,9 @@ impl ApplicationHandler for App {
     }
     fn window_event(&mut self, el: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         if let WindowEvent::CloseRequested = event {
+            if let Some(s) = &mut self.supervisor {
+                s.stop();
+            }
             el.exit();
             return;
         }
@@ -1003,10 +1292,40 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),
+            WindowEvent::ModifiersChanged(m) => self.modifiers = m.state(),
+            WindowEvent::CursorMoved { position, .. } => {
+                if let (Some(button), Some((x, y))) = (self.drag, self.cursor) {
+                    let dx = (position.x - x) as f32;
+                    let dy = (position.y - y) as f32;
+                    let pan = button == MouseButton::Right
+                        || button == MouseButton::Middle
+                        || self.modifiers.control_key()
+                        || self.modifiers.alt_key();
+                    self.camera.apply(if pan {
+                        ViewGesture::Pan { dx, dy }
+                    } else {
+                        ViewGesture::Orbit { dx, dy }
+                    });
+                }
+                self.cursor = Some((position.x, position.y));
+            }
             _ if response.consumed => {}
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if let winit::keyboard::Key::Character(s) = &event.logical_key {
+                if self.egui_ctx.egui_wants_keyboard_input() {
+                    return;
+                }
+                if event.logical_key == Key::Named(NamedKey::Space) {
+                    if let Some(action) = key_action(TransportKey::Space, false) {
+                        self.do_transport(action);
+                    }
+                }
+                if let Key::Character(s) = &event.logical_key {
                     if let Some(c) = s.chars().next() {
+                        if c.eq_ignore_ascii_case(&'r') {
+                            if let Some(action) = key_action(TransportKey::R, false) {
+                                self.do_transport(action);
+                            }
+                        }
                         if "jkl".contains(c) {
                             self.shuttle.key(c);
                             if let Some(t) = &mut self.state.timeline {
@@ -1014,45 +1333,73 @@ impl ApplicationHandler for App {
                                 if c == 'k' { t.pause() } else { t.play() }
                             }
                         }
+                        match c {
+                            '+' | '=' => self.camera.apply(ViewGesture::Zoom(1.0)),
+                            '-' => self.camera.apply(ViewGesture::Zoom(-1.0)),
+                            'f' | 'F' => self.camera = Camera::default(),
+                            _ => {}
+                        }
+                    }
+                }
+                if let Key::Named(key) = &event.logical_key {
+                    let gesture = match key {
+                        NamedKey::ArrowLeft => Some(ViewGesture::Orbit { dx: -12.0, dy: 0.0 }),
+                        NamedKey::ArrowRight => Some(ViewGesture::Orbit { dx: 12.0, dy: 0.0 }),
+                        NamedKey::ArrowUp => Some(ViewGesture::Orbit { dx: 0.0, dy: -12.0 }),
+                        NamedKey::ArrowDown => Some(ViewGesture::Orbit { dx: 0.0, dy: 12.0 }),
+                        _ => None,
+                    };
+                    if let Some(g) = gesture {
+                        self.camera.apply(g);
                     }
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                self.drag = if *state == ElementState::Pressed {
+                let in_view = self.cursor.is_some_and(|(x, y)| {
+                    self.view_rect.contains(egui::pos2(
+                        (x / window.scale_factor()) as f32,
+                        (y / window.scale_factor()) as f32,
+                    ))
+                });
+                self.drag = if *state == ElementState::Pressed && in_view {
                     Some(*button)
                 } else {
                     None
                 };
             }
-            WindowEvent::CursorMoved { position, .. } => {
-                if let (Some(button), Some((x, y))) = (self.drag, self.cursor) {
-                    let dx = (position.x - x) as f32;
-                    let dy = (position.y - y) as f32;
-                    match button {
-                        MouseButton::Left => {
-                            self.camera.yaw += dx * 0.25;
-                            self.camera.pitch = (self.camera.pitch - dy * 0.25).clamp(-85.0, 85.0);
+            WindowEvent::MouseWheel { delta, .. } => {
+                let in_view = self.cursor.is_some_and(|(x, y)| {
+                    self.view_rect.contains(egui::pos2(
+                        (x / window.scale_factor()) as f32,
+                        (y / window.scale_factor()) as f32,
+                    ))
+                });
+                if in_view {
+                    match delta {
+                        MouseScrollDelta::LineDelta(_, y) => {
+                            self.camera.apply(ViewGesture::Zoom(*y))
                         }
-                        MouseButton::Right => {
-                            let scale = self.camera.distance * 0.0015;
-                            self.camera.pan[0] -= dx * scale;
-                            self.camera.pan[1] += dy * scale;
+                        MouseScrollDelta::PixelDelta(p) => {
+                            self.camera.apply(ViewGesture::TrackpadScroll {
+                                dx: p.x as f32,
+                                dy: p.y as f32,
+                                shift: self.modifiers.shift_key(),
+                            })
                         }
-                        _ => {}
                     }
                 }
-                self.cursor = Some((position.x, position.y));
             }
-            WindowEvent::MouseWheel { delta, .. } => match delta {
-                MouseScrollDelta::LineDelta(_, y) => {
-                    self.camera.distance =
-                        (self.camera.distance * (-y * 0.1).exp()).clamp(2.0, 40.0)
+            WindowEvent::PinchGesture { delta, .. } => {
+                let in_view = self.cursor.is_some_and(|(x, y)| {
+                    self.view_rect.contains(egui::pos2(
+                        (x / window.scale_factor()) as f32,
+                        (y / window.scale_factor()) as f32,
+                    ))
+                });
+                if in_view && delta.is_finite() {
+                    self.camera.apply(ViewGesture::Pinch(*delta as f32));
                 }
-                MouseScrollDelta::PixelDelta(p) => {
-                    self.camera.distance =
-                        (self.camera.distance * (-p.y as f32 * 0.001).exp()).clamp(2.0, 40.0)
-                }
-            },
+            }
             _ => {}
         }
     }

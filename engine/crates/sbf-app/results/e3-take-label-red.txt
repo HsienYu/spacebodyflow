@@ -1,0 +1,23 @@
+Running as unit: run-p2456076-i10879372.scope; invocation ID: 38f6b4365a344d4188d87a5b759233c1
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.72s
+     Running tests/transport_e3.rs (target/debug/deps/transport_e3-b59be89740a73f8c)
+
+running 1 test
+test takes_are_newest_first_and_bad_files_stay_visible ... FAILED
+
+failures:
+
+---- takes_are_newest_first_and_bad_files_stay_visible stdout ----
+
+thread 'takes_are_newest_first_and_bad_files_stay_visible' (2456746) panicked at crates/sbf-app/tests/transport_e3.rs:66:5:
+assertion failed: entries[0].label.contains("22:00:00")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    takes_are_newest_first_and_bad_files_stay_visible
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-app --test transport_e3`

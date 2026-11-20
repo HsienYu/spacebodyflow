@@ -1,0 +1,11 @@
+Running as unit: run-p2442660-i10859532.scope; invocation ID: 33a5d07f78ae459299aa2e2588d5d61b
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0599]: no method named `pair_fps` found for struct `SensingSupervisor` in the current scope
+  --> crates/sbf-app/tests/sensing_e3.rs:38:18
+   |
+38 |     assert_eq!(s.pair_fps(), Some(28.5));
+   |                  ^^^^^^^^ method not found in `SensingSupervisor`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sbf-app` (test "sensing_e3") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
