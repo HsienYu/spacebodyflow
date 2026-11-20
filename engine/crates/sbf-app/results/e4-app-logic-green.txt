@@ -1,0 +1,20 @@
+Running as unit: run-p2665081-i11026142.scope; invocation ID: 8d0e7652b1c34447979d58dfc49b9f78
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.56s
+     Running tests/calibration_e4.rs (target/debug/deps/calibration_e4-43d78b271c2d4208)
+
+running 4 tests
+test raw_bgra_frame_checks_bounds_and_converts_to_rgba ... ok
+test marks_edit_validate_and_reject_hostile_coordinates ... ok
+test clicks_follow_order_and_support_hidden_undo_clear_and_drag ... ok
+test result_lines_require_two_cameras_and_report_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/center_e4.rs (target/debug/deps/center_e4-41dc1e9a184af5c3)
+
+running 2 tests
+test countdown_then_one_second_average ... ok
+test too_few_or_moving_samples_refuse_center_and_retry ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

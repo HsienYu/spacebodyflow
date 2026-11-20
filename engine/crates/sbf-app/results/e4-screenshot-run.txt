@@ -1,0 +1,5 @@
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+screenshot=crates/sbf-app/results/screenshots-e4/calibration-half-clicked.png dancer_position=None placement=Free
+screenshot=crates/sbf-app/results/screenshots-e4/calibration-result.png dancer_position=None placement=Free
+screenshot=crates/sbf-app/results/screenshots-e4/set-center-countdown.png dancer_position=None placement=Free
+screenshot=crates/sbf-app/results/screenshots-e4/stored-center.png dancer_position=None placement=Free

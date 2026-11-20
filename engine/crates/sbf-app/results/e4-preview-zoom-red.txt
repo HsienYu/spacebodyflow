@@ -1,0 +1,10 @@
+Running as unit: run-p2718850-i11126253.scope; invocation ID: 3d3520a727fc45b4a510b4e546cfcd6f
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0432]: unresolved import `sbf_app::calibration::apply_preview_zoom`
+ --> crates/sbf-app/tests/calibration_e4.rs:2:57
+  |
+2 |     CalibrationResult, ClickSession, Frame, MarksTable, apply_preview_zoom, parse_results, read_frame,
+  |                                                         ^^^^^^^^^^^^^^^^^^ no `apply_preview_zoom` in `calibration`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "calibration_e4") due to 1 previous error

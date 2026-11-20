@@ -1992,6 +1992,8 @@ dependencies = [
  "pollster",
  "sbf-core",
  "sbf-export",
+ "serde",
+ "serde_json",
  "wgpu",
  "winit",
 ]

@@ -20,6 +20,10 @@ pub struct Settings {
     pub volume_size_m: [f32; 3],
     pub spacing_m: f32,
     pub initial_xz_m: [f32; 2],
+    #[serde(default)]
+    pub room_to_volume_m: Option<[f32; 3]>,
+    #[serde(default)]
+    pub center_set_at_utc: Option<String>,
     pub placement: PlacementMode,
     pub mode: SimMode,
     pub sensitivity: f32,
@@ -37,6 +41,8 @@ impl Default for Settings {
             volume_size_m: [6.0; 3],
             spacing_m: 0.10,
             initial_xz_m: [3.0; 2],
+            room_to_volume_m: None,
+            center_set_at_utc: None,
             placement: PlacementMode::Free,
             mode: SimMode::Bounce,
             sensitivity: 18.0,
@@ -70,6 +76,12 @@ impl Settings {
             || !(0.0..=self.volume_size_m[2]).contains(&self.initial_xz_m[1])
         {
             return Err("initial position outside volume".into());
+        }
+        if self
+            .room_to_volume_m
+            .is_some_and(|offset| !offset.iter().all(|v| v.is_finite()) || offset[1].abs() > 1e-6)
+        {
+            return Err("room-to-volume offset must be finite with zero vertical component".into());
         }
         for (name, value) in [
             ("sensitivity", self.sensitivity),

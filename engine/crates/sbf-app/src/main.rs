@@ -2,7 +2,13 @@ mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
     AppState, ExportOptions, Format, Shuttle, TakeEntry, TransportAction, TransportKey,
-    ViewGesture, dancer_position_label, default_export_path, draw_view_controls, export_to_path,
+    ViewGesture,
+    calibration::{
+        CalibrationResult, Click, ClickSession, Frame, MarksTable, PreviewPhase, PreviewSession,
+        apply_preview_zoom, parse_results,
+    },
+    center::{CenterPhase, CenterSampler},
+    dancer_position_label, default_export_path, draw_view_controls, export_to_path,
     input_space_label, key_action, list_takes, load_settings, packet_age_label, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
     take_label,
@@ -11,8 +17,11 @@ use sbf_core::{
     pose::{Joint, Packet, Space, UdpPoseReceiver},
     settings::{FIXED_DT, PlacementMode, Settings, SimMode},
 };
+use std::os::unix::process::CommandExt;
 use std::{
+    fs,
     path::PathBuf,
+    process::{Command, Stdio},
     sync::{Arc, mpsc},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -28,6 +37,9 @@ fn main() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     if args.len() == 3 && args[1] == "--screenshot" {
         return screenshots(PathBuf::from(&args[2]));
+    }
+    if args.len() == 3 && args[1] == "--screenshot-e4" {
+        return screenshots_e4(PathBuf::from(&args[2]));
     }
     let mut cam_a = None;
     let mut cam_b = None;
@@ -75,6 +87,187 @@ enum InputMode {
     Synthetic,
     Cameras,
     External,
+}
+
+struct CalibrationUi {
+    root: PathBuf,
+    ids: [String; 2],
+    names: [String; 2],
+    clicks: ClickSession,
+    preview: Option<PreviewSession>,
+    frames: [Option<Frame>; 2],
+    textures: [Option<egui::TextureHandle>; 2],
+    sizes: [[u32; 2]; 2],
+    zoom: [f32; 2],
+    dragging: [Option<usize>; 2],
+    result: Option<Vec<CalibrationResult>>,
+    solve_rx: Option<mpsc::Receiver<Result<Vec<CalibrationResult>, String>>>,
+    solve_thread: Option<std::thread::JoinHandle<()>>,
+    solve_group: Option<i32>,
+    status: String,
+}
+impl CalibrationUi {
+    fn new(root: PathBuf, ids: [String; 2], names: [String; 2]) -> Result<Self, String> {
+        let marks_path = root.join("sensing/marks.json");
+        if !marks_path.exists() {
+            copy_marks(&root)?;
+        }
+        let marks = MarksTable::load(&marks_path)?;
+        let preview = PreviewSession::start(root.clone(), &ids[0], &ids[1])?;
+        Ok(Self::with_data(root, ids, names, marks, Some(preview)))
+    }
+    fn with_data(
+        root: PathBuf,
+        ids: [String; 2],
+        names: [String; 2],
+        marks: MarksTable,
+        preview: Option<PreviewSession>,
+    ) -> Self {
+        Self {
+            root,
+            ids,
+            names,
+            clicks: ClickSession::new(marks),
+            preview,
+            frames: [None, None],
+            textures: [None, None],
+            sizes: [[1280, 720]; 2],
+            zoom: [1.0; 2],
+            dragging: [None, None],
+            result: None,
+            solve_rx: None,
+            solve_thread: None,
+            solve_group: None,
+            status: String::new(),
+        }
+    }
+    fn poll(&mut self, ctx: &egui::Context) {
+        if let Some(preview) = &mut self.preview {
+            preview.poll();
+            if preview.phase() == PreviewPhase::Error {
+                self.status = preview.message().into();
+            }
+            for side in 0..2 {
+                if let Some(frame) = preview.take_frame(side) {
+                    self.frames[side] = Some(frame);
+                }
+            }
+        }
+        for side in 0..2 {
+            if let Some(frame) = self.frames[side].take() {
+                self.sizes[side] = [frame.width, frame.height];
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [frame.width as usize, frame.height as usize],
+                    &frame.rgba,
+                );
+                if let Some(texture) = &mut self.textures[side] {
+                    texture.set(image, egui::TextureOptions::LINEAR);
+                } else {
+                    self.textures[side] = Some(ctx.load_texture(
+                        format!("calibration-preview-{side}"),
+                        image,
+                        egui::TextureOptions::LINEAR,
+                    ));
+                }
+            }
+        }
+        if let Some(rx) = &self.solve_rx {
+            if let Ok(result) = rx.try_recv() {
+                self.solve_rx = None;
+                self.solve_group = None;
+                if let Some(thread) = self.solve_thread.take() {
+                    let _ = thread.join();
+                }
+                match result {
+                    Ok(results) => {
+                        self.status =
+                            "Calibration solved; review each camera and Accept or Redo".into();
+                        self.result = Some(results);
+                    }
+                    Err(e) => self.status = e,
+                }
+            }
+        }
+    }
+    fn reset_clicks(&mut self) {
+        self.clicks = ClickSession::new(self.clicks.marks.clone());
+        self.result = None;
+    }
+    fn solve(&mut self) -> Result<(), String> {
+        self.clicks.marks.validate()?;
+        if !self.clicks.ready() {
+            return Err("Click or mark every point in both previews first".into());
+        }
+        if self.solve_rx.is_some() {
+            return Err("Calibration is already running".into());
+        }
+        self.clicks
+            .marks
+            .save(&self.root.join("sensing/marks.json"))?;
+        let cameras = [
+            (&*self.ids[0], &*self.names[0], self.sizes[0]),
+            (&*self.ids[1], &*self.names[1], self.sizes[1]),
+        ];
+        let json = self.clicks.json(cameras)?;
+        let run_dir = self.root.join("sensing/runs");
+        fs::create_dir_all(&run_dir).map_err(|e| e.to_string())?;
+        let clicks_path = run_dir.join(format!(
+            "calibration-clicks-{}.json",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::write(&clicks_path, json).map_err(|e| e.to_string())?;
+        let child = Command::new(self.root.join("sensing/run-mac.sh"))
+            .args(["--cam-a", &self.ids[0], "--cam-b", &self.ids[1], "--marks"])
+            .arg(self.root.join("sensing/marks.json"))
+            .arg("--calibrate-from-clicks")
+            .arg(&clicks_path)
+            .current_dir(&self.root)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        let id_a = self.ids[0].clone();
+        let id_b = self.ids[1].clone();
+        let (tx, rx) = mpsc::channel();
+        self.solve_group = Some(child.id() as i32);
+        self.solve_rx = Some(rx);
+        self.solve_thread = Some(std::thread::spawn(move || {
+            let result = child
+                .wait_with_output()
+                .map_err(|e| e.to_string())
+                .and_then(|out| {
+                    parse_results(
+                        out.status.code().unwrap_or(-1),
+                        &String::from_utf8_lossy(&out.stdout),
+                        &String::from_utf8_lossy(&out.stderr),
+                        [&id_a, &id_b],
+                    )
+                });
+            let _ = tx.send(result);
+        }));
+        self.status = "Solving calibration...".into();
+        Ok(())
+    }
+}
+impl Drop for CalibrationUi {
+    fn drop(&mut self) {
+        if let Some(group) = self.solve_group.take() {
+            unsafe {
+                libc::kill(-group, libc::SIGTERM);
+            }
+            std::thread::sleep(Duration::from_secs(2));
+            unsafe {
+                libc::kill(-group, libc::SIGKILL);
+            }
+        }
+        if let Some(thread) = self.solve_thread.take() {
+            let _ = thread.join();
+        }
+    }
 }
 fn utc_stamp() -> String {
     let now = SystemTime::now()
@@ -126,6 +319,27 @@ fn screenshot_pose(frame: u64, x: f32, z: f32) -> Packet {
             .collect(),
     }
 }
+fn pelvis_xz(packet: &Packet) -> Option<[f32; 2]> {
+    if packet.space != Space::Room {
+        return None;
+    }
+    if let Some(p) = packet
+        .joints
+        .iter()
+        .find(|j| j.name == "pelvis" && j.conf >= 0.3)
+    {
+        return Some([p.x, p.z]);
+    }
+    let left = packet
+        .joints
+        .iter()
+        .find(|j| j.name == "left_hip" && j.conf >= 0.3)?;
+    let right = packet
+        .joints
+        .iter()
+        .find(|j| j.name == "right_hip" && j.conf >= 0.3)?;
+    Some([(left.x + right.x) * 0.5, (left.z + right.z) * 0.5])
+}
 fn screenshot_app(
     renderer: &mut Renderer,
     app: &mut App,
@@ -133,6 +347,9 @@ fn screenshot_app(
     expand: &str,
 ) -> Result<(), String> {
     let ctx = egui::Context::default();
+    if let Some(calibration) = &mut app.calibration {
+        calibration.poll(&ctx);
+    }
     let mut output = ctx.run_ui(
         egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -151,7 +368,12 @@ fn screenshot_app(
                     egui::ScrollArea::vertical()
                         .show(ui, |ui| app.panels(ui, Instant::now(), Some(expand)));
                 });
-            egui::CentralPanel::no_frame().show(ui, |ui| draw_view_controls(ui, &mut app.camera));
+            if app.calibration.is_some() {
+                egui::CentralPanel::default().show(ui, |ui| app.calibration_screen(ui));
+            } else {
+                egui::CentralPanel::no_frame()
+                    .show(ui, |ui| app.view_with_center_overlay(ui, Instant::now()));
+            }
         },
     );
     let jobs = ctx.tessellate(output.shapes, 1.0);
@@ -321,6 +543,126 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
     );
     Ok(())
 }
+fn synthetic_preview_frame(side: usize) -> Frame {
+    let (width, height) = (640u32, 360u32);
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for y in 0..height {
+        for x in 0..width {
+            let grid = if x % 80 < 2 || y % 80 < 2 { 22 } else { 0 };
+            let base = if side == 0 { 35 } else { 50 };
+            rgba.extend_from_slice(&[
+                (base + grid) as u8,
+                (55 + grid) as u8,
+                (65 + grid + (x / 32) as i32).min(255) as u8,
+                255,
+            ]);
+        }
+    }
+    Frame {
+        width,
+        height,
+        rgba,
+    }
+}
+fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let mut settings = Settings::default();
+    settings.spacing_m = 0.2;
+    let seed = AppState::new(settings.clone())?;
+    let dots = render::dots(seed.engine.lattice());
+    let mut renderer = pollster::block_on(Renderer::new(1280, 800, &dots, None))?;
+    let marks = MarksTable::new(vec![
+        [0.0, 0.0, 0.0],
+        [2.0, 0.0, 0.0],
+        [2.0, 0.0, 2.0],
+        [0.0, 0.0, 2.0],
+        [1.0, 0.0, 1.0],
+    ])?;
+    let make_screen = || {
+        CalibrationUi::with_data(
+            PathBuf::new(),
+            ["stub-a".into(), "stub-b".into()],
+            ["Camera A (stub)".into(), "Camera B (stub)".into()],
+            marks.clone(),
+            None,
+        )
+    };
+    let mut half = App::new(AppState::new(settings.clone())?);
+    half.receiver = None;
+    let mut calibration = make_screen();
+    calibration.frames = [
+        Some(synthetic_preview_frame(0)),
+        Some(synthetic_preview_frame(1)),
+    ];
+    for side in 0..2 {
+        for i in 0..(if side == 0 { 3 } else { 2 }) {
+            calibration
+                .clicks
+                .click(side, [90.0 + i as f32 * 95.0, 130.0 + i as f32 * 18.0])?;
+        }
+    }
+    calibration.status = "Synthetic previews: clicks in progress".into();
+    half.calibration = Some(calibration);
+    screenshot_app(
+        &mut renderer,
+        &mut half,
+        &dir.join("calibration-half-clicked.png"),
+        "Display",
+    )?;
+    let mut solved = App::new(AppState::new(settings.clone())?);
+    solved.receiver = None;
+    let mut calibration = make_screen();
+    calibration.frames = [
+        Some(synthetic_preview_frame(0)),
+        Some(synthetic_preview_frame(1)),
+    ];
+    for side in 0..2 {
+        for i in 0..5 {
+            calibration
+                .clicks
+                .click(side, [90.0 + i as f32 * 95.0, 130.0 + i as f32 * 18.0])?;
+        }
+    }
+    let line = |id: &str, rms: f32| {
+        serde_json::json!({"camera_id":id,"camera_name":id,"rms_px":rms,"worst_mark":2,"reprojection_errors_px":[0.5,1.0,rms,0.8,1.1],"reprojected_points_px":[[91.0,131.0],[186.0,149.0],[283.0,168.0],[376.0,185.0],[471.0,203.0]],"mark_indices":[0,1,2,3,4],"fov_used_degrees":72.0}).to_string()
+    };
+    calibration.result = Some(parse_results(
+        0,
+        &format!("{}\n{}", line("stub-a", 2.3), line("stub-b", 6.1)),
+        "",
+        ["stub-a", "stub-b"],
+    )?);
+    calibration.status = "Calibration solved; review each camera and Accept or Redo".into();
+    solved.calibration = Some(calibration);
+    screenshot_app(
+        &mut renderer,
+        &mut solved,
+        &dir.join("calibration-result.png"),
+        "Display",
+    )?;
+    let mut countdown = App::new(AppState::new(settings.clone())?);
+    countdown.receiver = None;
+    countdown
+        .center_sampler
+        .start(countdown.clock_origin.elapsed());
+    screenshot_app(
+        &mut renderer,
+        &mut countdown,
+        &dir.join("set-center-countdown.png"),
+        "Display",
+    )?;
+    settings.room_to_volume_m = Some([1.98, 0.0, 2.02]);
+    settings.center_set_at_utc = Some("2026-11-20 22:40 UTC".into());
+    let mut stored = App::new(AppState::new(settings)?);
+    stored.receiver = None;
+    screenshot_app(
+        &mut renderer,
+        &mut stored,
+        &dir.join("stored-center.png"),
+        "Dancer",
+    )?;
+    Ok(())
+}
 fn metric_option(
     ui: &mut egui::Ui,
     label: &str,
@@ -375,6 +717,10 @@ struct App {
     supervisor: Option<SensingSupervisor>,
     selected_a: String,
     selected_b: String,
+    calibration: Option<CalibrationUi>,
+    center_countdown: u8,
+    center_sampler: CenterSampler,
+    clock_origin: Instant,
     selected_take: String,
     recording_start_step: usize,
     show_dancer: bool,
@@ -448,6 +794,10 @@ impl App {
             supervisor,
             selected_a: String::new(),
             selected_b: String::new(),
+            calibration: None,
+            center_countdown: 3,
+            center_sampler: CenterSampler::new(3).unwrap(),
+            clock_origin: Instant::now(),
             selected_take: String::new(),
             recording_start_step: 0,
             recent,
@@ -562,6 +912,7 @@ impl App {
         if let Some(s) = &mut self.supervisor {
             s.stop();
         }
+        self.calibration = None;
         self.input_mode = mode;
         self.synthetic = mode == InputMode::Synthetic;
         self.last_packet = None;
@@ -585,6 +936,108 @@ impl App {
             }
         } else {
             self.status = "sensing/run-mac.sh is unavailable; set SBF_ROOT".into();
+        }
+    }
+    fn open_calibration(&mut self) {
+        if self.selected_a.is_empty()
+            || self.selected_b.is_empty()
+            || self.selected_a == self.selected_b
+        {
+            self.status = "Select two different cameras before calibration".into();
+            return;
+        }
+        if let Some(source) = &mut self.supervisor {
+            source.stop();
+        }
+        let names = [&self.selected_a, &self.selected_b].map(|id| {
+            self.supervisor
+                .as_ref()
+                .and_then(|s| s.cameras().iter().find(|c| &c.id == id))
+                .map(|c| c.name.clone())
+                .unwrap_or_else(|| id.clone())
+        });
+        match locate_root().and_then(|root| {
+            CalibrationUi::new(
+                root,
+                [self.selected_a.clone(), self.selected_b.clone()],
+                names,
+            )
+        }) {
+            Ok(screen) => {
+                self.calibration = Some(screen);
+                self.status = "Sensing stopped for calibration previews".into();
+            }
+            Err(e) => self.status = e,
+        }
+    }
+    fn can_set_center(&self, now: Instant) -> bool {
+        self.state.timeline.is_none()
+            && !self.state.recording
+            && !self.synthetic
+            && self.space == Some(Space::Room)
+            && self
+                .last_packet_at
+                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(1))
+            && (self.input_mode != InputMode::Cameras
+                || self
+                    .supervisor
+                    .as_ref()
+                    .is_some_and(|s| s.phase() == SourcePhase::Live))
+    }
+    fn begin_set_center(&mut self, now: Instant) {
+        if !self.can_set_center(now) {
+            self.status = "Set center needs a live room-space stream".into();
+            return;
+        }
+        self.center_sampler = CenterSampler::new(self.center_countdown).unwrap();
+        self.center_sampler
+            .start(now.duration_since(self.clock_origin));
+        self.status = "Stand at the desired center; sampling begins after the countdown".into();
+    }
+    fn finish_center_if_ready(&mut self) {
+        if self.center_sampler.phase() != CenterPhase::Success {
+            return;
+        }
+        let mean = self.center_sampler.mean().unwrap();
+        let mut settings = self.state.engine.settings().clone();
+        settings.room_to_volume_m = Some([
+            settings.initial_xz_m[0] - mean[0],
+            0.0,
+            settings.initial_xz_m[1] - mean[1],
+        ]);
+        settings.center_set_at_utc = Some(
+            Command::new("date")
+                .args(["-u", "+%Y-%m-%d %H:%M UTC"])
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .unwrap_or_else(|| utc_stamp()),
+        );
+        self.draft = settings.clone();
+        match self.state.apply_settings(settings) {
+            Ok(_) => {
+                self.persist();
+                self.status = format!(
+                    "Center set from pelvis ({:.2}, {:.2}) in room",
+                    mean[0], mean[1]
+                );
+            }
+            Err(e) => self.status = e,
+        }
+        self.center_sampler = CenterSampler::new(self.center_countdown).unwrap();
+    }
+    fn clear_center(&mut self) {
+        let mut settings = self.state.engine.settings().clone();
+        settings.room_to_volume_m = None;
+        settings.center_set_at_utc = None;
+        self.draft = settings.clone();
+        match self.state.apply_settings(settings) {
+            Ok(_) => {
+                self.persist();
+                self.status = "Center cleared; next room pose will align automatically".into();
+            }
+            Err(e) => self.status = e,
         }
     }
     fn transport_bar(&mut self, ui: &mut egui::Ui, now: Instant) {
@@ -638,6 +1091,7 @@ impl App {
                         if ui.selectable_label(self.input_mode == mode, label).clicked() { self.set_input_mode(mode); }
                     }
                 });
+            let mut open_calibration=false;
             if self.input_mode == InputMode::Cameras {
                 if let Some(s) = &mut self.supervisor {
                     for (label, selected) in [("A", &mut self.selected_a), ("B", &mut self.selected_b)] {
@@ -648,7 +1102,7 @@ impl App {
                     if ui.button("Refresh").clicked() { if let Err(e) = s.refresh() { self.status = e; } }
                     if ui.button("Start").clicked() { if let Err(e) = s.start(&self.selected_a, &self.selected_b, &self.draft.pose_listen_addr) { self.status = e; } }
                     if ui.button("Stop").clicked() { s.stop(); }
-                    if ui.button("Calibrate").clicked() { if let Err(e) = s.calibrate(&self.selected_a, &self.selected_b) { self.status = e; } }
+                    if ui.button("Calibrate").clicked() { open_calibration=true; }
                     if !s.message().is_empty() { ui.label(format!("{:?}: {}", s.phase(), s.message())); }
                     if s.phase() == SourcePhase::Error {
                         egui::CollapsingHeader::new("Source log").default_open(true).show(ui, |ui| { ui.monospace(s.log_tail()); });
@@ -658,6 +1112,9 @@ impl App {
                     }
                 } else { ui.colored_label(egui::Color32::RED, "sensing/run-mac.sh missing"); }
             }
+            if open_calibration { self.open_calibration(); }
+            let center_label=if self.center_sampler.phase()==CenterPhase::Error{"Retry center"}else{"Set center"};
+            if ui.add_enabled(self.can_set_center(now),egui::Button::new(center_label)).clicked(){self.begin_set_center(now);}
             let phase = self.supervisor.as_ref().map(|s| s.phase()).unwrap_or(SourcePhase::Stopped);
             let color = match phase { SourcePhase::Live => egui::Color32::GREEN, SourcePhase::Error => egui::Color32::RED, SourcePhase::Preparing | SourcePhase::Calibrating => egui::Color32::YELLOW, _ => egui::Color32::GRAY };
             ui.colored_label(color, if self.input_mode == InputMode::Cameras { format!("{:?}", phase) } else if self.input_mode == InputMode::External { "External".into() } else { "Synthetic".into() });
@@ -820,6 +1277,196 @@ impl App {
         });
         ui.label(&self.status);
     }
+    fn view_with_center_overlay(&mut self, ui: &mut egui::Ui, now: Instant) {
+        let view = draw_view_controls(ui, &mut self.camera);
+        let label = match self.center_sampler.phase() {
+            CenterPhase::Countdown => Some(format!(
+                "Set center in {}",
+                self.center_sampler
+                    .remaining(now.duration_since(self.clock_origin))
+                    .as_secs_f32()
+                    .ceil() as u32
+            )),
+            CenterPhase::Sampling => Some("Hold still: sampling pelvis".into()),
+            _ => None,
+        };
+        if let Some(label) = label {
+            ui.painter().text(
+                view.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional(44.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+    fn calibration_screen(&mut self, ui: &mut egui::Ui) {
+        let mut close = false;
+        let screen = self.calibration.as_mut().unwrap();
+        ui.horizontal(|ui| {
+            ui.heading("Camera calibration");
+            if ui.button("Back").clicked() {
+                close = true;
+            }
+            if ui.button("Save marks").clicked() {
+                match screen
+                    .clicks
+                    .marks
+                    .save(&screen.root.join("sensing/marks.json"))
+                {
+                    Ok(()) => screen.status = "Marks saved".into(),
+                    Err(e) => screen.status = e,
+                }
+            }
+            if ui.button("Add mark").clicked() {
+                screen.clicks.marks.add([0.0, 0.0, 0.0]);
+                screen.reset_clicks();
+            }
+            if ui
+                .add_enabled(
+                    screen.clicks.ready()
+                        && screen.clicks.marks.validate().is_ok()
+                        && screen.solve_rx.is_none()
+                        && screen
+                            .preview
+                            .as_ref()
+                            .is_some_and(|p| p.phase() == PreviewPhase::Live),
+                    egui::Button::new("Calibrate"),
+                )
+                .clicked()
+            {
+                if let Err(e) = screen.solve() {
+                    screen.status = e;
+                }
+            }
+            if ui.button("Redo").clicked() {
+                screen.reset_clicks();
+            }
+            if ui
+                .add_enabled(screen.result.is_some(), egui::Button::new("Accept"))
+                .clicked()
+            {
+                close = true;
+            }
+        });
+        ui.label("The running sensing source was stopped. Keep both cameras fixed while clicking the measured marks.");
+        if !screen.status.is_empty() {
+            ui.label(&screen.status);
+        }
+        if let Some(preview) = &screen.preview {
+            ui.label(format!(
+                "Previews: {:?} — {}",
+                preview.phase(),
+                preview.message()
+            ));
+        }
+        if let Err(e) = screen.clicks.marks.validate() {
+            ui.colored_label(egui::Color32::RED, e);
+        }
+        ui.columns(2, |cols| {
+            for side in 0..2 {
+                draw_calibration_preview(&mut cols[side], screen, side);
+            }
+        });
+        ui.separator();
+        ui.label("Floor marks in metres (mark 0 is the origin). Editing marks clears clicks.");
+        let mut edit: Option<(usize, [f32; 3])> = None;
+        let mut action: Option<(usize, i32)> = None;
+        let visible_marks = screen.clicks.marks.marks().to_vec();
+        egui::ScrollArea::vertical()
+            .max_height(180.0)
+            .show(ui, |ui| {
+                for (i, p) in visible_marks.iter().copied().enumerate() {
+                    ui.horizontal(|ui| {
+                        ui.label(format!("{i}:"));
+                        let mut next = p;
+                        for axis in 0..3 {
+                            ui.add(
+                                egui::DragValue::new(&mut next[axis])
+                                    .speed(0.01)
+                                    .prefix(["x ", "y ", "z "][axis])
+                                    .suffix(" m"),
+                            );
+                        }
+                        if next != p {
+                            edit = Some((i, next));
+                        }
+                        if ui.small_button("Up").clicked() {
+                            action = Some((i, -1));
+                        }
+                        if ui.small_button("Down").clicked() {
+                            action = Some((i, 1));
+                        }
+                        if ui.small_button("Delete").clicked() {
+                            action = Some((i, 0));
+                        }
+                        for side in 0..2 {
+                            let status = match screen.clicks.states(side).get(i) {
+                                Some(Click::Point(_)) => "set",
+                                Some(Click::Hidden) => "hidden",
+                                _ => "next",
+                            };
+                            ui.label(format!("{}:{status}", ["A", "B"][side]));
+                            if ui
+                                .small_button(format!("Hide {}", ["A", "B"][side]))
+                                .clicked()
+                            {
+                                if let Err(e) = screen.clicks.mark_hidden(side, i) {
+                                    screen.status = e;
+                                }
+                            }
+                        }
+                    });
+                }
+            });
+        if let Some((i, p)) = edit {
+            let _ = screen.clicks.marks.set(i, p);
+            screen.reset_clicks();
+        }
+        if let Some((i, direction)) = action {
+            let result = match direction {
+                -1 if i > 0 => screen.clicks.marks.move_mark(i, i - 1),
+                1 if i + 1 < screen.clicks.marks.marks().len() => {
+                    screen.clicks.marks.move_mark(i, i + 1)
+                }
+                0 => screen.clicks.marks.delete(i),
+                _ => Ok(()),
+            };
+            if let Err(e) = result {
+                screen.status = e;
+            } else {
+                screen.reset_clicks();
+            }
+        }
+        if let Some(results) = &screen.result {
+            ui.horizontal(|ui| {
+                for result in results {
+                    ui.vertical(|ui| {
+                        ui.colored_label(
+                            result.rms_color(),
+                            format!(
+                                "{} RMS {:.2} px; worst mark {}; FOV {:.1}°",
+                                result.camera_name,
+                                result.rms_px,
+                                result.worst_mark,
+                                result.fov_used_degrees
+                            ),
+                        );
+                        for (mark, error) in result
+                            .mark_indices
+                            .iter()
+                            .zip(&result.reprojection_errors_px)
+                        {
+                            ui.label(format!("Mark {mark}: {error:.2} px"));
+                        }
+                    });
+                }
+            });
+        }
+        if close {
+            self.calibration = None;
+        }
+    }
     fn start_export(&mut self) {
         if self.export_rx.is_some() {
             return;
@@ -888,6 +1535,8 @@ impl App {
         }
         if let Some(r) = &self.receiver {
             if let Some(p) = r.take_latest() {
+                self.center_sampler
+                    .observe(now.duration_since(self.clock_origin), pelvis_xz(&p));
                 self.accepted += 1;
                 self.source = p.source.clone();
                 self.space = Some(p.space);
@@ -896,6 +1545,15 @@ impl App {
             }
             let counts = r.rejection_counts();
             self.rejected = counts.iter().sum();
+        }
+        self.center_sampler
+            .observe(now.duration_since(self.clock_origin), None);
+        if self.center_sampler.phase() == CenterPhase::Error {
+            self.status = self.center_sampler.message().into();
+        }
+        self.finish_center_if_ready();
+        if let Some(calibration) = &mut self.calibration {
+            calibration.poll(&self.egui_ctx);
         }
         if self.state.timeline.is_none() {
             let budget = sbf_app::step_budget(self.accum, dt);
@@ -956,7 +1614,12 @@ impl App {
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| self.panels(ui, now, None));
                 });
-            egui::CentralPanel::no_frame().show(ui, |ui| draw_view_controls(ui, &mut self.camera));
+            if self.calibration.is_some() {
+                egui::CentralPanel::default().show(ui, |ui| self.calibration_screen(ui));
+            } else {
+                egui::CentralPanel::no_frame()
+                    .show(ui, |ui| self.view_with_center_overlay(ui, now));
+            }
         });
         self.egui_state
             .as_mut()
@@ -1100,6 +1763,44 @@ impl App {
                         self.status = "No current pose to align".into();
                     }
                 }
+                ui.add(egui::Slider::new(&mut self.center_countdown, 0..=10).text("Countdown s"));
+                if ui
+                    .add_enabled(
+                        self.can_set_center(Instant::now()),
+                        egui::Button::new(if self.center_sampler.phase() == CenterPhase::Error {
+                            "Retry set center"
+                        } else {
+                            "Set center from dancer"
+                        }),
+                    )
+                    .clicked()
+                {
+                    self.begin_set_center(Instant::now());
+                }
+                if self.state.engine.settings().room_to_volume_m.is_some()
+                    && ui.button("Clear center").clicked()
+                {
+                    self.clear_center();
+                }
+                if let Some(offset) = self.state.engine.settings().room_to_volume_m {
+                    let initial = self.state.engine.settings().initial_xz_m;
+                    ui.label(format!(
+                        "Center set {}",
+                        self.state
+                            .engine
+                            .settings()
+                            .center_set_at_utc
+                            .as_deref()
+                            .unwrap_or("time unknown")
+                    ));
+                    ui.label(format!(
+                        "Pelvis {:.2}, {:.2} m in room",
+                        initial[0] - offset[0],
+                        initial[1] - offset[2]
+                    ));
+                } else {
+                    ui.label("Center: automatic (first pose)");
+                }
                 ui.label(format!(
                     "Position: {}",
                     dancer_position_label(
@@ -1184,6 +1885,159 @@ impl App {
         ));
     }
 }
+fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side: usize) {
+    ui.heading(format!(
+        "Camera {}: {}",
+        ["A", "B"][side],
+        screen.names[side]
+    ));
+    ui.horizontal(|ui| {
+        if ui.button("Undo").clicked() {
+            screen.clicks.undo(side);
+        }
+        if ui.button("Clear").clicked() {
+            screen.clicks.clear(side);
+        }
+        ui.add(egui::Slider::new(&mut screen.zoom[side], 1.0..=8.0).text("Zoom"));
+    });
+    if let Some(i) = screen.clicks.next_index(side) {
+        let mark = screen.clicks.marks.marks()[i];
+        ui.label(format!(
+            "Click mark {i} (x {:.2}, y {:.2}, z {:.2})",
+            mark[0], mark[1], mark[2]
+        ));
+        if ui.small_button("Mark next not visible").clicked() {
+            if let Err(e) = screen.clicks.mark_hidden(side, i) {
+                screen.status = e;
+            }
+        }
+    } else {
+        ui.label("All marks assigned for this camera");
+    }
+    ui.label("Hold Shift and scroll or pinch to zoom; drag an existing point to adjust it.");
+    let width = ui.available_width().max(100.0);
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, 240.0), egui::Sense::click_and_drag());
+    let painter = ui.painter().with_clip_rect(rect);
+    painter.rect_filled(rect, 0.0, egui::Color32::from_gray(22));
+    let source = screen.sizes[side];
+    let fit = (rect.width() / source[0] as f32).min(rect.height() / source[1] as f32);
+    let scale = fit * screen.zoom[side];
+    let image_size = egui::vec2(source[0] as f32 * scale, source[1] as f32 * scale);
+    let image_rect = egui::Rect::from_center_size(rect.center(), image_size);
+    if let Some(texture) = &screen.textures[side] {
+        painter.image(
+            texture.id(),
+            image_rect,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        painter.text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            "Preparing preview...",
+            egui::FontId::proportional(18.0),
+            egui::Color32::GRAY,
+        );
+    }
+    screen.zoom[side] = apply_preview_zoom(ui.ctx(), response.hovered(), screen.zoom[side]);
+    let to_screen = |p: [f32; 2]| image_rect.min + egui::vec2(p[0] * scale, p[1] * scale);
+    if response.drag_started() {
+        if let Some(pos) = response.interact_pointer_pos() {
+            screen.dragging[side] = screen
+                .clicks
+                .states(side)
+                .iter()
+                .enumerate()
+                .filter_map(|(i, state)| match state {
+                    Click::Point(p) => Some((i, to_screen(*p).distance(pos))),
+                    _ => None,
+                })
+                .filter(|(_, distance)| *distance < 14.0)
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i);
+        }
+    }
+    if response.dragged() {
+        if let (Some(i), Some(pos)) = (screen.dragging[side], response.interact_pointer_pos()) {
+            let p = [
+                ((pos.x - image_rect.min.x) / scale).clamp(0.0, source[0] as f32),
+                ((pos.y - image_rect.min.y) / scale).clamp(0.0, source[1] as f32),
+            ];
+            let _ = screen.clicks.adjust(side, i, p);
+        }
+    }
+    if response.drag_stopped() {
+        screen.dragging[side] = None;
+    }
+    if response.clicked() && screen.result.is_none() {
+        if let Some(pos) = response
+            .interact_pointer_pos()
+            .filter(|p| image_rect.contains(*p))
+        {
+            let p = [
+                (pos.x - image_rect.min.x) / scale,
+                (pos.y - image_rect.min.y) / scale,
+            ];
+            if let Err(e) = screen.clicks.click(side, p) {
+                screen.status = e;
+            }
+        }
+    }
+    for (i, state) in screen.clicks.states(side).iter().enumerate() {
+        if let Click::Point(point) = state {
+            let pos = to_screen(*point);
+            let worst = screen
+                .result
+                .as_ref()
+                .and_then(|results| results.iter().find(|r| r.camera_id == screen.ids[side]))
+                .is_some_and(|r| r.worst_mark == i);
+            painter.circle_filled(
+                pos,
+                5.0,
+                if worst {
+                    egui::Color32::RED
+                } else {
+                    egui::Color32::GREEN
+                },
+            );
+            painter.text(
+                pos + egui::vec2(8.0, -8.0),
+                egui::Align2::LEFT_CENTER,
+                i.to_string(),
+                egui::FontId::proportional(16.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+    if let Some(result) = screen
+        .result
+        .as_ref()
+        .and_then(|results| results.iter().find(|r| r.camera_id == screen.ids[side]))
+    {
+        for (i, p) in result
+            .mark_indices
+            .iter()
+            .zip(&result.reprojected_points_px)
+        {
+            let pos = to_screen(*p);
+            let color = if *i == result.worst_mark {
+                egui::Color32::RED
+            } else {
+                egui::Color32::YELLOW
+            };
+            painter.line_segment(
+                [pos - egui::vec2(6.0, 0.0), pos + egui::vec2(6.0, 0.0)],
+                egui::Stroke::new(2.0, color),
+            );
+            painter.line_segment(
+                [pos - egui::vec2(0.0, 6.0), pos + egui::vec2(0.0, 6.0)],
+                egui::Stroke::new(2.0, color),
+            );
+        }
+    }
+}
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
@@ -1245,6 +2099,7 @@ impl ApplicationHandler for App {
             if let Some(s) = &mut self.supervisor {
                 s.stop();
             }
+            self.calibration = None;
             el.exit();
             return;
         }

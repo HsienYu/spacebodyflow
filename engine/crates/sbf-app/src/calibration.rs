@@ -1,0 +1,586 @@
+use crate::sensing::{SensingSupervisor, SourcePhase};
+use serde::{Deserialize, Serialize};
+use std::os::unix::process::CommandExt;
+use std::{
+    fs,
+    io::Read,
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, TrySendError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+#[derive(Debug, PartialEq)]
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+pub fn apply_preview_zoom(ctx: &egui::Context, hovered: bool, current: f32) -> f32 {
+    if !hovered {
+        return current;
+    }
+    let (shift, point, line, smooth, pinch) = ctx.input(|i| {
+        let mut point = false;
+        let mut line = 0.0;
+        for event in &i.events {
+            if let egui::Event::MouseWheel { unit, delta, .. } = event {
+                match unit {
+                    egui::MouseWheelUnit::Line => line += delta.y,
+                    egui::MouseWheelUnit::Point => point = true,
+                    egui::MouseWheelUnit::Page => {}
+                }
+            }
+        }
+        (
+            i.modifiers.shift,
+            point,
+            line,
+            i.smooth_scroll_delta().y,
+            i.zoom_delta(),
+        )
+    });
+    let mut next = current;
+    if line != 0.0 {
+        next *= (line * 0.1).exp();
+    }
+    if shift && point && smooth != 0.0 {
+        next *= (smooth * 0.005).exp();
+    }
+    if shift && pinch.is_finite() {
+        next *= pinch;
+    }
+    next.clamp(1.0, 8.0)
+}
+
+pub fn read_frame(reader: &mut impl Read) -> Result<Frame, String> {
+    let mut header = [0u8; 12];
+    reader
+        .read_exact(&mut header)
+        .map_err(|e| format!("truncated frame header: {e}"))?;
+    let width = u32::from_le_bytes(header[0..4].try_into().unwrap());
+    let height = u32::from_le_bytes(header[4..8].try_into().unwrap());
+    let stride = u32::from_le_bytes(header[8..12].try_into().unwrap());
+    let body_len = usize::try_from(stride)
+        .unwrap_or(usize::MAX)
+        .saturating_mul(height as usize);
+    if width == 0
+        || height == 0
+        || width > 4096
+        || height > 2160
+        || stride < width * 4
+        || stride > width * 4 + 65_536
+        || body_len > 64 * 1024 * 1024
+    {
+        return Err("invalid or absurd frame size".into());
+    }
+    let mut bgra = vec![0u8; body_len];
+    reader
+        .read_exact(&mut bgra)
+        .map_err(|e| format!("short frame body: {e}"))?;
+    let mut rgba = Vec::with_capacity(width as usize * height as usize * 4);
+    for row in bgra.chunks_exact(stride as usize) {
+        for pixel in row[..width as usize * 4].chunks_exact(4) {
+            rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], pixel[3]]);
+        }
+    }
+    Ok(Frame {
+        width,
+        height,
+        rgba,
+    })
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Mark {
+    x: f32,
+    y: f32,
+    z: f32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct MarksFile {
+    marks: Vec<Mark>,
+}
+#[derive(Clone, Debug)]
+pub struct MarksTable {
+    marks: Vec<[f32; 3]>,
+}
+impl MarksTable {
+    pub fn new(marks: Vec<[f32; 3]>) -> Result<Self, String> {
+        let table = Self { marks };
+        table.validate()?;
+        Ok(table)
+    }
+    pub fn load(path: &Path) -> Result<Self, String> {
+        let text = fs::read_to_string(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+        let file: MarksFile =
+            serde_json::from_str(&text).map_err(|e| format!("Malformed marks file: {e}"))?;
+        Self::new(file.marks.into_iter().map(|p| [p.x, p.y, p.z]).collect())
+    }
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        self.validate()?;
+        let file = MarksFile {
+            marks: self
+                .marks
+                .iter()
+                .map(|p| Mark {
+                    x: p[0],
+                    y: p[1],
+                    z: p[2],
+                })
+                .collect(),
+        };
+        let text = serde_json::to_string_pretty(&file).map_err(|e| e.to_string())?;
+        let pending = path.with_extension("json.pending");
+        fs::write(&pending, format!("{text}\n")).map_err(|e| e.to_string())?;
+        fs::rename(pending, path).map_err(|e| e.to_string())
+    }
+    pub fn marks(&self) -> &[[f32; 3]] {
+        &self.marks
+    }
+    pub fn add(&mut self, p: [f32; 3]) {
+        self.marks.push(p);
+    }
+    pub fn set(&mut self, i: usize, p: [f32; 3]) -> Result<(), String> {
+        *self.marks.get_mut(i).ok_or("mark index out of range")? = p;
+        Ok(())
+    }
+    pub fn delete(&mut self, i: usize) -> Result<(), String> {
+        if i >= self.marks.len() {
+            return Err("mark index out of range".into());
+        }
+        self.marks.remove(i);
+        Ok(())
+    }
+    pub fn move_mark(&mut self, from: usize, to: usize) -> Result<(), String> {
+        if from >= self.marks.len() || to >= self.marks.len() {
+            return Err("mark index out of range".into());
+        }
+        let p = self.marks.remove(from);
+        self.marks.insert(to, p);
+        Ok(())
+    }
+    pub fn validate(&self) -> Result<(), String> {
+        if self.marks.len() < 4 {
+            return Err("at least 4 floor marks are required".into());
+        }
+        if self.marks.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("marks must be finite".into());
+        }
+        if self.marks.iter().flatten().any(|v| v.abs() > 1000.0) {
+            return Err("mark coordinate exceeds 1000 m".into());
+        }
+        if self.marks[0].iter().any(|v| v.abs() > 1e-6) {
+            return Err("mark 0 must be the room origin".into());
+        }
+        for (i, a) in self.marks.iter().enumerate() {
+            if self.marks[i + 1..].contains(a) {
+                return Err("duplicate marks".into());
+            }
+        }
+        let floor: Vec<_> = self.marks.iter().filter(|p| p[1].abs() < 1e-6).collect();
+        if floor.len() < 4 {
+            return Err("at least 4 floor marks are required".into());
+        }
+        let a = floor[0];
+        let spans_area = floor.iter().skip(1).any(|b| {
+            floor.iter().skip(1).any(|c| {
+                ((b[0] - a[0]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[0] - a[0])).abs() > 1e-5
+            })
+        });
+        if !spans_area {
+            return Err("collinear floor marks".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Click {
+    Pending,
+    Hidden,
+    Point([f32; 2]),
+}
+pub struct ClickSession {
+    pub marks: MarksTable,
+    clicks: [Vec<Click>; 2],
+    history: [Vec<Vec<Click>>; 2],
+}
+impl ClickSession {
+    pub fn new(marks: MarksTable) -> Self {
+        let pending = vec![Click::Pending; marks.marks.len()];
+        Self {
+            marks,
+            clicks: [pending.clone(), pending],
+            history: [Vec::new(), Vec::new()],
+        }
+    }
+    pub fn states(&self, side: usize) -> &[Click] {
+        self.clicks.get(side).map(Vec::as_slice).unwrap_or(&[])
+    }
+    pub fn next_index(&self, side: usize) -> Option<usize> {
+        self.states(side).iter().position(|c| *c == Click::Pending)
+    }
+    pub fn point(&self, side: usize, i: usize) -> Option<[f32; 2]> {
+        match self.states(side).get(i) {
+            Some(Click::Point(p)) => Some(*p),
+            _ => None,
+        }
+    }
+    fn change(&mut self, side: usize, i: usize, click: Click) -> Result<(), String> {
+        let current = self.clicks.get(side).ok_or("invalid camera side")?;
+        if i >= current.len() {
+            return Err("mark index out of range".into());
+        }
+        self.history[side].push(current.clone());
+        self.clicks[side][i] = click;
+        Ok(())
+    }
+    pub fn click(&mut self, side: usize, p: [f32; 2]) -> Result<(), String> {
+        if !p.iter().all(|v| v.is_finite()) {
+            return Err("click must be finite".into());
+        }
+        let i = self.next_index(side).ok_or("all marks clicked")?;
+        self.change(side, i, Click::Point(p))
+    }
+    pub fn adjust(&mut self, side: usize, i: usize, p: [f32; 2]) -> Result<(), String> {
+        if self.point(side, i).is_none() {
+            return Err("mark has no point to drag".into());
+        }
+        if !p.iter().all(|v| v.is_finite()) {
+            return Err("click must be finite".into());
+        }
+        self.change(side, i, Click::Point(p))
+    }
+    pub fn mark_hidden(&mut self, side: usize, i: usize) -> Result<(), String> {
+        if i == 0 {
+            return Err("mark 0 must be visible".into());
+        }
+        let states = self.clicks.get(side).ok_or("invalid camera side")?;
+        if i >= states.len() {
+            return Err("mark index out of range".into());
+        }
+        let remaining = self
+            .marks
+            .marks
+            .iter()
+            .enumerate()
+            .filter(|(n, p)| p[1].abs() < 1e-6 && (*n == i || states[*n] != Click::Hidden))
+            .count();
+        if self.marks.marks[i][1].abs() < 1e-6 && remaining <= 4 {
+            return Err("at least 4 floor marks must remain visible".into());
+        }
+        self.change(side, i, Click::Hidden)
+    }
+    pub fn undo(&mut self, side: usize) {
+        if let Some(history) = self.history.get_mut(side) {
+            if let Some(before) = history.pop() {
+                self.clicks[side] = before;
+            }
+        }
+    }
+    pub fn clear(&mut self, side: usize) {
+        if let Some(states) = self.clicks.get_mut(side) {
+            states.fill(Click::Pending);
+            self.history[side].clear();
+        }
+    }
+    pub fn ready(&self) -> bool {
+        (0..2).all(|side| {
+            self.next_index(side).is_none()
+                && self.point(side, 0).is_some()
+                && self
+                    .states(side)
+                    .iter()
+                    .filter(|c| matches!(c, Click::Point(_)))
+                    .count()
+                    >= 4
+        })
+    }
+    pub fn json(&self, cameras: [(&str, &str, [u32; 2]); 2]) -> Result<String, String> {
+        if !self.ready() {
+            return Err("click both camera views before calibration".into());
+        }
+        let cameras: Vec<_> = cameras.iter().enumerate().map(|(side,(id,name,size))| serde_json::json!({"uniqueID":id,"name":name,"image_size":size,"clicks":self.clicks[side].iter().map(|c| match c { Click::Point(p)=>Some(*p), _=>None }).collect::<Vec<_>>()})).collect();
+        serde_json::to_string_pretty(&serde_json::json!({"cameras":cameras}))
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct CalibrationResult {
+    pub camera_id: String,
+    pub camera_name: String,
+    pub rms_px: f32,
+    pub worst_mark: usize,
+    pub reprojection_errors_px: Vec<f32>,
+    pub reprojected_points_px: Vec<[f32; 2]>,
+    pub mark_indices: Vec<usize>,
+    pub fov_used_degrees: f32,
+}
+impl CalibrationResult {
+    pub fn rms_color(&self) -> egui::Color32 {
+        if self.rms_px < 3.0 {
+            egui::Color32::GREEN
+        } else if self.rms_px <= 5.0 {
+            egui::Color32::YELLOW
+        } else {
+            egui::Color32::RED
+        }
+    }
+}
+pub fn parse_results(
+    exit: i32,
+    stdout: &str,
+    stderr: &str,
+    selected: [&str; 2],
+) -> Result<Vec<CalibrationResult>, String> {
+    if exit != 0 {
+        return Err(format!("Calibration exited {exit}: {stderr}"));
+    }
+    let mut results = Vec::new();
+    for line in stdout.lines().filter(|line| !line.trim().is_empty()) {
+        let result: CalibrationResult = serde_json::from_str(line)
+            .map_err(|e| format!("Invalid calibration JSON line: {e}"))?;
+        if !selected.contains(&result.camera_id.as_str()) {
+            return Err("calibration result camera is not selected".into());
+        }
+        if !result.rms_px.is_finite()
+            || !result.fov_used_degrees.is_finite()
+            || result.reprojection_errors_px.iter().any(|v| !v.is_finite())
+            || result
+                .reprojected_points_px
+                .iter()
+                .flatten()
+                .any(|v| !v.is_finite())
+        {
+            return Err("non-finite calibration result".into());
+        }
+        if result.mark_indices.len() != result.reprojection_errors_px.len()
+            || result.mark_indices.len() != result.reprojected_points_px.len()
+            || !result.mark_indices.contains(&result.worst_mark)
+        {
+            return Err("inconsistent calibration result marks".into());
+        }
+        results.push(result);
+    }
+    if results.len() != 2 || results[0].camera_id == results[1].camera_id {
+        return Err("expected one calibration JSON line per selected camera".into());
+    }
+    Ok(results)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PreviewPhase {
+    Preparing,
+    Live,
+    Error,
+    Stopped,
+}
+
+pub struct PreviewSession {
+    root: PathBuf,
+    ids: [String; 2],
+    phase: PreviewPhase,
+    message: String,
+    preparer: Option<SensingSupervisor>,
+    children: Vec<Child>,
+    logs: Vec<PathBuf>,
+    readers: Vec<std::thread::JoinHandle<()>>,
+    receivers: [Option<Receiver<Result<Frame, String>>>; 2],
+    latest: [Option<Frame>; 2],
+    cleanup: Vec<std::thread::JoinHandle<()>>,
+}
+impl PreviewSession {
+    pub fn start(root: PathBuf, a: &str, b: &str) -> Result<Self, String> {
+        if a.is_empty() || b.is_empty() || a == b {
+            return Err("Select two different cameras".into());
+        }
+        let mut session = Self {
+            root,
+            ids: [a.into(), b.into()],
+            phase: PreviewPhase::Preparing,
+            message: "Preparing camera previews".into(),
+            preparer: None,
+            children: Vec::new(),
+            logs: Vec::new(),
+            readers: Vec::new(),
+            receivers: [None, None],
+            latest: [None, None],
+            cleanup: Vec::new(),
+        };
+        if session.root.join("sensing/camera-capture").is_file() {
+            session.launch()?;
+        } else {
+            let mut preparer = SensingSupervisor::new(session.root.clone())?;
+            preparer.refresh()?;
+            session.preparer = Some(preparer);
+        }
+        Ok(session)
+    }
+    pub fn phase(&self) -> PreviewPhase {
+        self.phase
+    }
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+    pub fn take_frame(&mut self, side: usize) -> Option<Frame> {
+        self.latest.get_mut(side).and_then(Option::take)
+    }
+    fn launch(&mut self) -> Result<(), String> {
+        let path = self.root.join("sensing/camera-capture");
+        if !path.is_file() {
+            return Err(format!("Missing {}", path.display()));
+        }
+        fs::create_dir_all(self.root.join("engine/logs")).map_err(|e| e.to_string())?;
+        for side in 0..2 {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let log = self.root.join(format!(
+                "engine/logs/calibration-preview-{stamp}-{side}.log"
+            ));
+            let stderr = fs::File::create(&log).map_err(|e| e.to_string())?;
+            let mut child = Command::new(&path)
+                .arg("--id")
+                .arg(&self.ids[side])
+                .current_dir(&self.root)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::from(stderr))
+                .process_group(0)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+            let mut stdout = child.stdout.take().ok_or("camera stdout unavailable")?;
+            let (tx, rx) = mpsc::sync_channel(1);
+            let handle = std::thread::spawn(move || {
+                loop {
+                    let frame = read_frame(&mut stdout);
+                    match frame {
+                        Ok(frame) => {
+                            if let Err(TrySendError::Disconnected(_)) = tx.try_send(Ok(frame)) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        Err(error) => {
+                            let _ = tx.try_send(Err(error));
+                            break;
+                        }
+                    }
+                }
+            });
+            self.children.push(child);
+            self.logs.push(log);
+            self.readers.push(handle);
+            self.receivers[side] = Some(rx);
+        }
+        self.phase = PreviewPhase::Preparing;
+        self.message = "Waiting for camera frames".into();
+        Ok(())
+    }
+    pub fn poll(&mut self) {
+        if self.preparer.is_some() {
+            let preparer = self.preparer.as_mut().unwrap();
+            preparer.poll();
+            match preparer.phase() {
+                SourcePhase::Error => {
+                    self.phase = PreviewPhase::Error;
+                    self.message = preparer.message().into();
+                    self.preparer = None;
+                    return;
+                }
+                SourcePhase::Stopped => {
+                    self.preparer = None;
+                    if let Err(e) = self.launch() {
+                        self.phase = PreviewPhase::Error;
+                        self.message = e;
+                    }
+                }
+                _ => {
+                    self.message = preparer.message().into();
+                    return;
+                }
+            }
+        }
+        if matches!(self.phase, PreviewPhase::Error | PreviewPhase::Stopped) {
+            return;
+        }
+        for side in 0..2 {
+            if let Some(rx) = &self.receivers[side] {
+                while let Ok(frame) = rx.try_recv() {
+                    match frame {
+                        Ok(frame) => self.latest[side] = Some(frame),
+                        Err(e) => {
+                            self.phase = PreviewPhase::Error;
+                            self.message = format!(
+                                "Camera {}: {e}; {}",
+                                side + 1,
+                                preview_log_tail(&self.logs[side])
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if self.phase == PreviewPhase::Error {
+            return;
+        }
+        if self.latest.iter().all(Option::is_some) {
+            self.phase = PreviewPhase::Live;
+            self.message = "Camera previews live".into();
+        }
+        for (side, child) in self.children.iter_mut().enumerate() {
+            if let Ok(Some(exit)) = child.try_wait() {
+                self.phase = PreviewPhase::Error;
+                self.message = format!(
+                    "Camera {} exited {exit}; {}",
+                    side + 1,
+                    preview_log_tail(&self.logs[side])
+                );
+            }
+        }
+    }
+    pub fn stop(&mut self) {
+        self.preparer = None;
+        for mut child in self.children.drain(..) {
+            let group = child.id() as i32;
+            unsafe {
+                libc::kill(-group, libc::SIGTERM);
+            }
+            self.cleanup.push(std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(2));
+                unsafe {
+                    libc::kill(-group, libc::SIGKILL);
+                }
+                let _ = child.wait();
+            }));
+        }
+        self.phase = PreviewPhase::Stopped;
+        self.message = "Camera previews stopped".into();
+    }
+}
+fn preview_log_tail(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+impl Drop for PreviewSession {
+    fn drop(&mut self) {
+        self.stop();
+        for handle in self.cleanup.drain(..) {
+            let _ = handle.join();
+        }
+        for handle in self.readers.drain(..) {
+            let _ = handle.join();
+        }
+    }
+}

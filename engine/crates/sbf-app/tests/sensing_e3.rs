@@ -1,7 +1,7 @@
 use sbf_app::sensing::{SensingSupervisor, SourcePhase, copy_marks};
 use std::{
     fs,
-    os::unix::fs::PermissionsExt,
+    os::unix::fs::symlink,
     time::{Duration, Instant},
 };
 
@@ -13,9 +13,20 @@ fn fixture(script: &str) -> std::path::PathBuf {
     ));
     fs::create_dir_all(root.join("sensing")).unwrap();
     fs::create_dir_all(root.join("engine/logs")).unwrap();
+    let pending = root.join("sensing/stub-body.sh.pending");
+    fs::write(&pending, format!("{script}\n")).unwrap();
+    fs::rename(pending, root.join("sensing/stub-body.sh")).unwrap();
     let path = root.join("sensing/run-mac.sh");
-    fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    if !path.exists() {
+        symlink(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/run-mac-stub.sh"
+            ),
+            &path,
+        )
+        .unwrap();
+    }
     root
 }
 fn await_phase(s: &mut SensingSupervisor, phase: SourcePhase, timeout: Duration) {

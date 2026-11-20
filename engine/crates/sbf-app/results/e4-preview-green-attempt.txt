@@ -1,0 +1,24 @@
+Running as unit: run-p2675206-i11041727.scope; invocation ID: 3bbc9daa788b40febb29b616870f20d3
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.97s
+     Running tests/preview_e4.rs (target/debug/deps/preview_e4-7c1b8e584ea89220)
+
+running 2 tests
+test back_and_drop_kill_both_helpers_and_grandchildren ... ok
+test helper_receives_metacharacter_id_as_one_argument ... FAILED
+
+failures:
+
+---- helper_receives_metacharacter_id_as_one_argument stdout ----
+
+thread 'helper_receives_metacharacter_id_as_one_argument' (2676308) panicked at crates/sbf-app/tests/preview_e4.rs:37:127:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    helper_receives_metacharacter_id_as_one_argument
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.01s
+
+error: test failed, to rerun pass `-p sbf-app --test preview_e4`

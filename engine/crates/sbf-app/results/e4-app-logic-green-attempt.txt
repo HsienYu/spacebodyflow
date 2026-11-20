@@ -1,0 +1,34 @@
+Running as unit: run-p2663300-i11077624.scope; invocation ID: bc94def011af4a2e882ab3b6a2f4e198
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.32s
+     Running tests/calibration_e4.rs (target/debug/deps/calibration_e4-43d78b271c2d4208)
+
+running 4 tests
+test raw_bgra_frame_checks_bounds_and_converts_to_rgba ... ok
+test marks_edit_validate_and_reject_hostile_coordinates ... ok
+test clicks_follow_order_and_support_hidden_undo_clear_and_drag ... ok
+test result_lines_require_two_cameras_and_report_errors ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/center_e4.rs (target/debug/deps/center_e4-41dc1e9a184af5c3)
+
+running 2 tests
+test countdown_then_one_second_average ... ok
+test too_few_or_moving_samples_refuse_center_and_retry ... FAILED
+
+failures:
+
+---- too_few_or_moving_samples_refuse_center_and_retry stdout ----
+
+thread 'too_few_or_moving_samples_refuse_center_and_retry' (2663935) panicked at crates/sbf-app/tests/center_e4.rs:25:5:
+assertion failed: sampler.message().contains("10 samples")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    too_few_or_moving_samples_refuse_center_and_retry
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-app --test center_e4`

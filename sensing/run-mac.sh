@@ -15,5 +15,8 @@ src="$here/CameraCapture.swift"
 app="$here/camera-capture"
 if [[ ! -x "$app" || "$src" -nt "$app" ]]; then swiftc -O "$src" -o "$app"; fi
 if [[ "${1:-}" == --list-cameras ]]; then exec "$venv/bin/python" "$here/main.py" --list-cameras; fi
+for arg in "$@"; do
+  if [[ "$arg" == --calibrate-from-clicks ]]; then exec "$venv/bin/python" "$here/main.py" "$@"; fi
+done
 "$here/get_model.sh"
 exec "$venv/bin/python" "$here/main.py" "$@"

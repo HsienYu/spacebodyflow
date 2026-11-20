@@ -1,0 +1,49 @@
+Installed 7 packages in 26ms
+FFF                                                                      [100%]
+=================================== FAILURES ===================================
+_____________________ test_clicks_file_must_be_well_formed _____________________
+
+tmp_path = PosixPath('/tmp/pytest-of-uglycat/pytest-177/test_clicks_file_must_be_well_0')
+
+    def test_clicks_file_must_be_well_formed(tmp_path):
+        marks, path = case(tmp_path)
+        path.write_text("{broken")
+        with pytest.raises(ValueError, match="malformed clicks"):
+>           main.calibrate_from_clicks(path, marks, "id-a", "id-b", 71.075, tmp_path)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'main' has no attribute 'calibrate_from_clicks'
+
+tests/sensing/test_clicks_cli.py:32: AttributeError
+________________ test_click_count_and_selected_ids_are_enforced ________________
+
+tmp_path = PosixPath('/tmp/pytest-of-uglycat/pytest-177/test_click_count_and_selected_0')
+
+    def test_click_count_and_selected_ids_are_enforced(tmp_path):
+        marks, path = case(tmp_path)
+        payload = json.loads(path.read_text())
+        complete = payload["cameras"][0]["clicks"].copy()
+        payload["cameras"][0]["clicks"].pop()
+        path.write_text(json.dumps(payload))
+        with pytest.raises(ValueError, match="click count"):
+>           main.calibrate_from_clicks(path, marks, "id-a", "id-b", 71.075, tmp_path)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           AttributeError: module 'main' has no attribute 'calibrate_from_clicks'
+
+tests/sensing/test_clicks_cli.py:45: AttributeError
+____________ test_success_writes_same_camera_id_path_and_json_lines ____________
+
+tmp_path = PosixPath('/tmp/pytest-of-uglycat/pytest-177/test_success_writes_same_camer0')
+capsys = <_pytest.capture.CaptureFixture object at 0x7f9b7814a510>
+
+    def test_success_writes_same_camera_id_path_and_json_lines(tmp_path, capsys):
+        marks, path = case(tmp_path)
+>       main.calibrate_from_clicks(path, marks, "id-a", "id-b", 71.075, tmp_path)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AttributeError: module 'main' has no attribute 'calibrate_from_clicks'
+
+tests/sensing/test_clicks_cli.py:55: AttributeError
+=========================== short test summary info ============================
+FAILED tests/sensing/test_clicks_cli.py::test_clicks_file_must_be_well_formed
+FAILED tests/sensing/test_clicks_cli.py::test_click_count_and_selected_ids_are_enforced
+FAILED tests/sensing/test_clicks_cli.py::test_success_writes_same_camera_id_path_and_json_lines
+3 failed in 0.37s

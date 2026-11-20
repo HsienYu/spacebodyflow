@@ -1,0 +1,5 @@
+Running as unit: run-p2653252-i11064652.scope; invocation ID: b051df8218f248ea9e56182f1e9b97b9
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-core)
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.04s
+  Executable tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)

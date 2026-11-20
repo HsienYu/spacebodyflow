@@ -1,20 +1,21 @@
-Running as unit: run-p2622350-i11024486.scope; invocation ID: 002cb4eb073444b1867eb7c9ddc77755
+Running as unit: run-p2737528-i11154569.scope; invocation ID: 03850e09e1da43a6ad66b64c74468e9d
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-core)
    Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.61s
-     Running unittests src/lib.rs (target/debug/deps/sbf_app-0d809b18fe1afec8)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 6.21s
+     Running unittests src/lib.rs (target/debug/deps/sbf_app-3743126a7ebba291)
 
 running 0 tests
 
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running unittests src/main.rs (target/debug/deps/sbf_app-e3c6978d9d0025e1)
+     Running unittests src/main.rs (target/debug/deps/sbf_app-5aa29671b43631ca)
 
 running 1 test
 test render::tests::rest_opacity_scales_with_lattice_density ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/app_logic.rs (target/debug/deps/app_logic-b09e1278bbc58365)
+     Running tests/app_logic.rs (target/debug/deps/app_logic-5560d171b6902fa5)
 
 running 9 tests
 test settings_roundtrip_and_corruption_message ... ok
@@ -27,9 +28,28 @@ test export_names_options_and_errors ... ok
 test volume_and_camera_guards ... ok
 test snapshots_match_live_and_playback_without_dancer ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
 
-     Running tests/navigation_e3.rs (target/debug/deps/navigation_e3-d63eee7ffbf234ae)
+     Running tests/calibration_e4.rs (target/debug/deps/calibration_e4-43d78b271c2d4208)
+
+running 5 tests
+test clicks_follow_order_and_support_hidden_undo_clear_and_drag ... ok
+test marks_edit_validate_and_reject_hostile_coordinates ... ok
+test raw_bgra_frame_checks_bounds_and_converts_to_rgba ... ok
+test result_lines_require_two_cameras_and_report_errors ... ok
+test preview_trackpad_zoom_requires_shift_and_hover ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/center_e4.rs (target/debug/deps/center_e4-41dc1e9a184af5c3)
+
+running 2 tests
+test countdown_then_one_second_average ... ok
+test too_few_or_moving_samples_refuse_center_and_retry ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/navigation_e3.rs (target/debug/deps/navigation_e3-3a18dc95dc6de759)
 
 running 2 tests
 test pixel_scroll_orbits_and_shift_scroll_pans ... ok
@@ -37,12 +57,22 @@ test navigation_gestures_and_clamps ... ok
 
 test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
-     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+     Running tests/preview_e4.rs (target/debug/deps/preview_e4-7c1b8e584ea89220)
+
+running 4 tests
+test helper_receives_metacharacter_id_as_one_argument ... ok
+test preview_error_surfaces_helper_stderr ... ok
+test back_and_drop_kill_both_helpers_and_grandchildren ... ok
+test missing_helper_prepares_in_background_before_preview_launch ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.25s
+
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-ab3774b22d98ed26)
 
 running 9 tests
 test failure_and_same_camera_guard ... ok
-test drop_terminates_slow_camera_listing ... ok
 test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
 test rapid_restart_never_overwrites_a_source_log ... ok
 test missing_marks_can_be_copied_once ... ok
 test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
@@ -50,9 +80,9 @@ test stop_and_drop_terminate_process_group ... ok
 test uncalibrated_source_gives_an_in_app_action ... ok
 test opened_without_frames_times_out ... ok
 
-test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.06s
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 24.05s
 
-     Running tests/transport_e3.rs (target/debug/deps/transport_e3-b59be89740a73f8c)
+     Running tests/transport_e3.rs (target/debug/deps/transport_e3-3f645fddb24c415a)
 
 running 4 tests
 test keyboard_shortcuts_respect_text_focus ... ok
@@ -60,17 +90,17 @@ test camera_listing_handles_tabs_and_bad_rows ... ok
 test transport_record_stop_and_playback_controls ... ok
 test takes_are_newest_first_and_bad_files_stay_visible ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.69s
 
-     Running tests/view_input_e3.rs (target/debug/deps/view_input_e3-9f56d6829a33dba4)
+     Running tests/view_input_e3.rs (target/debug/deps/view_input_e3-fc7abbbfabf92082)
 
 running 4 tests
-test pinch_needs_shift_and_panels_and_buttons_do_not_navigate ... ok
 test clicking_view_leaves_keyboard_shortcuts_available ... ok
+test pinch_needs_shift_and_panels_and_buttons_do_not_navigate ... ok
 test primary_drag_orbits_secondary_and_modifier_drag_pan ... ok
 test trackpad_needs_shift_and_option_changes_orbit_to_pan ... ok
 
-test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
 
      Running unittests src/lib.rs (target/debug/deps/sbf_core-9755b778353bc809)
 
@@ -80,17 +110,22 @@ test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
      Running tests/core.rs (target/debug/deps/core-f15cc9fbd127d27d)
 
-running 8 tests
+running 13 tests
 test contract_defaults ... ok
+test explicit_align_still_overrides_a_saved_center_until_source_restart ... ok
 test pose_rejects_hostile_packets_and_tracks_velocity ... ok
 test record_seek_and_timeline_are_exact_in_both_modes ... ok
 test recording_refuses_grid_change_and_take_rejects_corruption ... ok
-test settings_validation_and_json ... ok
+test saved_center_loads_old_json_and_rejects_invalid_offsets ... ok
+test saved_center_survives_new_tracker_and_clearing_restores_auto_align ... ok
 test free_align_locked_camera_and_synthetic ... ok
+test settings_validation_and_json ... ok
+test take_round_trip_carries_saved_center ... ok
+test version_one_take_still_loads_without_a_saved_center ... ok
 test udp_receiver_keeps_latest_and_counts_rejections ... ok
 test lattice_geometry_modes_and_parallel_identity ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.10s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.66s
 
      Running unittests src/lib.rs (target/debug/deps/sbf_export-5b3de62870d05c7d)
 
@@ -112,7 +147,7 @@ test validation_and_empty_selection ... ok
 test surface_sphere_volume_is_reasonable ... ok
 test large_snapshot_streams_without_unbounded_geometry ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 21.99s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.85s
 
    Doc-tests sbf_app
 

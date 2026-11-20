@@ -1,0 +1,20 @@
+Running as unit: run-p2729105-i11135336.scope; invocation ID: 977affb84f0341838933300ac537c67e
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.23s
+     Running tests/preview_e4.rs (target/debug/deps/preview_e4-7c1b8e584ea89220)
+
+running 1 test
+
+thread 'preview_error_surfaces_helper_stderr' (2730043) panicked at crates/sbf-app/tests/preview_e4.rs:132:5:
+Camera 2: truncated frame header: failed to fill whole buffer
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test preview_error_surfaces_helper_stderr ... FAILED
+
+failures:
+
+failures:
+    preview_error_surfaces_helper_stderr
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 2.04s
+
+error: test failed, to rerun pass `-p sbf-app --test preview_e4`

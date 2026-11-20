@@ -1,0 +1,12 @@
+Running as unit: run-p2671324-i11057961.scope; invocation ID: f521c57fcaf04d3eb23a536632391447
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0432]: unresolved imports `sbf_app::calibration::PreviewPhase`, `sbf_app::calibration::PreviewSession`
+ --> crates/sbf-app/tests/preview_e4.rs:1:28
+  |
+1 | use sbf_app::calibration::{PreviewPhase, PreviewSession};
+  |                            ^^^^^^^^^^^^  ^^^^^^^^^^^^^^ no `PreviewSession` in `calibration`
+  |                            |
+  |                            no `PreviewPhase` in `calibration`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "preview_e4") due to 1 previous error

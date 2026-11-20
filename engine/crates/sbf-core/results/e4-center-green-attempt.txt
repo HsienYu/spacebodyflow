@@ -1,0 +1,11 @@
+Running as unit: run-p2651778-i11064609.scope; invocation ID: 7a76713b975a480bad35fff50cd36430
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.74s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 3 tests
+test saved_center_loads_old_json_and_rejects_invalid_offsets ... ok
+test take_round_trip_carries_saved_center ... ok
+test saved_center_survives_new_tracker_and_clearing_restores_auto_align ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 8 filtered out; finished in 0.03s
