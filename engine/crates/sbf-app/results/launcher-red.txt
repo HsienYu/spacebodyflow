@@ -1,0 +1,3 @@
+launcher: no-camera, camera pair, and missing value passed
+Sensing did not start within 20 seconds. Last lines of /tmp/tmp.oifcKzbudh/engine/logs/sensing-20261120T203119Z.log:
+List cameras: /tmp/tmp.oifcKzbudh/engine/../sensing/run-mac.sh --list-cameras

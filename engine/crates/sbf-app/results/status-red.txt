@@ -1,0 +1,41 @@
+Running as unit: run-p2266690-i10659560.scope; invocation ID: a3ef0c07dd7945b1b836de493026db5a
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e2-app/engine/crates/sbf-app)
+error[E0425]: cannot find function `input_space_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:127:25
+    |
+127 |     assert_eq!(sbf_app::input_space_label(Some(Space::Room)), "room");
+    |                         ^^^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `input_space_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:128:25
+    |
+128 |     assert_eq!(sbf_app::input_space_label(None), "no input");
+    |                         ^^^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `dancer_position_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:129:25
+    |
+129 |     assert_eq!(sbf_app::dancer_position_label(Some([4.1, 1.0, 3.6999998])), "x 4.10 m, y 1.00 m, z 3.70 m");
+    |                         ^^^^^^^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `dancer_position_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:130:25
+    |
+130 |     assert_eq!(sbf_app::dancer_position_label(None), "no dancer");
+    |                         ^^^^^^^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `packet_age_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:131:25
+    |
+131 |     assert_eq!(sbf_app::packet_age_label(Some(std::time::Duration::from_millis(1234))), "1.23 s");
+    |                         ^^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `packet_age_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:132:25
+    |
+132 |     assert_eq!(sbf_app::packet_age_label(None), "no packet");
+    |                         ^^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `sbf-app` (test "app_logic") due to 6 previous errors
+warning: build failed, waiting for other jobs to finish...
