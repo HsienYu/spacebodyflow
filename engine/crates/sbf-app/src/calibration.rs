@@ -381,6 +381,7 @@ pub enum PreviewPhase {
 
 pub struct PreviewSession {
     root: PathBuf,
+    log_dir: PathBuf,
     ids: [String; 2],
     phase: PreviewPhase,
     message: String,
@@ -394,11 +395,21 @@ pub struct PreviewSession {
 }
 impl PreviewSession {
     pub fn start(root: PathBuf, a: &str, b: &str) -> Result<Self, String> {
+        let log_dir = root.join("engine/logs");
+        Self::start_with_logs(root, log_dir, a, b)
+    }
+    pub fn start_with_logs(
+        root: PathBuf,
+        log_dir: PathBuf,
+        a: &str,
+        b: &str,
+    ) -> Result<Self, String> {
         if a.is_empty() || b.is_empty() || a == b {
             return Err("Select two different cameras".into());
         }
         let mut session = Self {
             root,
+            log_dir,
             ids: [a.into(), b.into()],
             phase: PreviewPhase::Preparing,
             message: "Preparing camera previews".into(),
@@ -413,7 +424,8 @@ impl PreviewSession {
         if session.root.join("sensing/camera-capture").is_file() {
             session.launch()?;
         } else {
-            let mut preparer = SensingSupervisor::new(session.root.clone())?;
+            let mut preparer =
+                SensingSupervisor::with_log_dir(session.root.clone(), session.log_dir.clone())?;
             preparer.refresh()?;
             session.preparer = Some(preparer);
         }
@@ -433,15 +445,15 @@ impl PreviewSession {
         if !path.is_file() {
             return Err(format!("Missing {}", path.display()));
         }
-        fs::create_dir_all(self.root.join("engine/logs")).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&self.log_dir).map_err(|e| e.to_string())?;
         for side in 0..2 {
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_nanos();
-            let log = self.root.join(format!(
-                "engine/logs/calibration-preview-{stamp}-{side}.log"
-            ));
+            let log = self
+                .log_dir
+                .join(format!("calibration-preview-{stamp}-{side}.log"));
             let stderr = fs::File::create(&log).map_err(|e| e.to_string())?;
             let mut child = Command::new(&path)
                 .arg("--id")

@@ -1,0 +1,20 @@
+Running as unit: run-p2765160-i11146608.scope; invocation ID: 58c4bbcc019c45adb88eec66672a8f2f
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0432]: unresolved import `sbf_app::storage`
+ --> crates/sbf-app/tests/storage_e5.rs:1:14
+  |
+1 | use sbf_app::storage::{
+  |              ^^^^^^^ could not find `storage` in `sbf_app`
+
+error[E0308]: mismatched types
+   --> crates/sbf-app/tests/storage_e5.rs:101:63
+    |
+101 |     assert_eq!(mac.get_args().collect::<Vec<_>>(), vec!["-R", path.as_os_str()]);
+    |                                                               ^^^^^^^^^^^^^^^^ expected `&str`, found `&OsStr`
+    |
+    = note: expected reference `&str`
+               found reference `&OsStr`
+
+Some errors have detailed explanations: E0308, E0432.
+For more information about an error, try `rustc --explain E0308`.
+error: could not compile `sbf-app` (test "storage_e5") due to 2 previous errors

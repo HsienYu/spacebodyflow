@@ -1,0 +1,16 @@
+Running as unit: run-p2790185-i11165313.scope; invocation ID: 36ba893f59764826bcc8212ffcd6e8e6
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0599]: no method named `save_settings_if_missing` found for struct `DataStore` in the current scope
+  --> crates/sbf-app/tests/storage_e5.rs:74:19
+   |
+74 |     assert!(store.save_settings_if_missing(b"current settings").unwrap());
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^ method not found in `DataStore`
+
+error[E0599]: no method named `save_settings_if_missing` found for struct `DataStore` in the current scope
+  --> crates/sbf-app/tests/storage_e5.rs:75:20
+   |
+75 |     assert!(!store.save_settings_if_missing(b"new settings").unwrap());
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^ method not found in `DataStore`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sbf-app` (test "storage_e5") due to 2 previous errors

@@ -14,6 +14,7 @@ use std::{
 pub mod calibration;
 pub mod center;
 pub mod sensing;
+pub mod storage;
 
 pub struct AppState {
     pub engine: Engine,

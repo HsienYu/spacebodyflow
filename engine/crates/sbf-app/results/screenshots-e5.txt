@@ -1,0 +1,7 @@
+Running as unit: run-p2823525-i11252129.scope; invocation ID: a7efe834758f43bb84b72d4f3278d0f7
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.37s
+     Running `target/debug/sbf-app --screenshot-e5 crates/sbf-app/results/screenshots-e5`
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app/results/screenshots-e5/settings-data-folder.png dancer_position=None placement=Free
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app/results/screenshots-e5/old-location-take.png dancer_position=None placement=Free

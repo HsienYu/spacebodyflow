@@ -1,0 +1,10 @@
+Running as unit: run-p2826618-i11232831.scope; invocation ID: 515eaa26e5274b8abc2fa8629149ce90
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+fps=59.1 sim_ms=1.48 render_ms=0.43 sim_ratio=0.98 dots=226981 packets_per_s=0.0
+fps=59.9 sim_ms=2.00 render_ms=0.48 sim_ratio=1.01 dots=226981 packets_per_s=0.0
+fps=59.8 sim_ms=1.91 render_ms=0.77 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.8 sim_ms=1.45 render_ms=0.53 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.9 sim_ms=1.48 render_ms=0.65 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.9 sim_ms=1.33 render_ms=0.46 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.9 sim_ms=0.91 render_ms=0.54 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.9 sim_ms=1.52 render_ms=0.81 sim_ratio=1.00 dots=226981 packets_per_s=0.0
