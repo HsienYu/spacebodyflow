@@ -82,17 +82,61 @@ def click_marks(capture,marks):
     finally: cv2.destroyWindow(label)
 
 
-def calibration_path(device):
+def calibration_path(device, root=HERE):
     digest=hashlib.sha256(device['id'].encode()).hexdigest()[:16]
-    return HERE/'runs'/'calibration'/f'{digest}.json'
+    return root/'runs'/'calibration'/f'{digest}.json'
+
+
+def write_calibration(device, result, root=HERE):
+    result['camera_name']=device['name']; result['camera_id']=device['id']
+    path=calibration_path(device, root); path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    return result
+
+
+def calibrate_from_clicks(path, marks_path, cam_a, cam_b, fov, root=HERE):
+    if not cam_a or not cam_b or cam_a==cam_b:
+        raise ValueError('two distinct selected cameras are required')
+    try:
+        payload=json.loads(Path(path).read_text(encoding='utf-8'))
+        cameras=payload['cameras']
+        if not isinstance(cameras,list) or len(cameras)!=2:
+            raise ValueError('two cameras are required in clicks file')
+    except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
+        raise ValueError(f'malformed clicks file {path}: {exc}') from exc
+    marks=load_marks(marks_path)
+    if {c.get('uniqueID') for c in cameras if isinstance(c,dict)} != {cam_a,cam_b}:
+        raise ValueError('clicks file camera IDs must match selected cameras')
+    results=[]
+    for camera in cameras:
+        try:
+            device={'id':camera['uniqueID'],'name':camera['name']}
+            size=camera['image_size']; clicks=camera['clicks']
+            if not isinstance(device['name'],str) or not device['name']:
+                raise ValueError('camera name is empty')
+            if not isinstance(size,list) or len(size)!=2 or not all(isinstance(v,int) and 0<v<=8192 for v in size):
+                raise ValueError('invalid image size')
+            if not isinstance(clicks,list) or len(clicks)!=len(marks):
+                raise ValueError('click count does not match marks file')
+            indices=[i for i,p in enumerate(clicks) if p is not None]
+            if 0 not in indices or len(indices)<4:
+                raise ValueError('at least 4 visible marks including mark 0 are required')
+            selected=marks[indices]
+            points=[clicks[i] for i in indices]
+            result=calibrate(selected,points,size,fov)
+            result['mark_indices']=indices
+            result['worst_mark']=indices[result['worst_mark']]
+            results.append((device,result))
+        except (KeyError,TypeError,IndexError,ValueError) as exc:
+            raise ValueError(f'malformed clicks for camera {camera.get("uniqueID", "?")}: {exc}') from exc
+    for device,result in results:
+        print(json.dumps(write_calibration(device,result,root),allow_nan=False),flush=True)
 
 
 def calibrate_camera(capture,marks,fov):
     clicks,size=click_marks(capture,marks)
     result=calibrate(marks,clicks,size,fov)
-    result['camera_name']=capture.device['name']; result['camera_id']=capture.device['id']
-    path=calibration_path(capture.device); path.parent.mkdir(parents=True,exist_ok=True)
-    path.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    write_calibration(capture.device,result)
     print(f"{capture.device['name']} ({capture.device['id']}): RMS {result['rms_px']:.2f} px; largest error mark {result['worst_mark']} = {result['reprojection_errors_px'][result['worst_mark']]:.2f} px; FOV {result['fov_used_degrees']:.1f} degrees")
     if result['rms_px']>5: print('WARNING: RMS exceeds 5 px; recheck mark order, clicks, camera movement, and zoom before measuring.',file=sys.stderr)
     return result
@@ -131,6 +175,9 @@ def worker(side,capture,first_frame,size,output,errors,stop,model):
 
 
 def run(args):
+    if args.calibrate_from_clicks:
+        calibrate_from_clicks(args.calibrate_from_clicks,args.marks,args.cam_a,args.cam_b,args.fov)
+        return
     all_devices=devices()
     if args.list_cameras:
         for d in all_devices: print(f"{d['name']}\t{d['id']}")
@@ -215,6 +262,7 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--list-cameras',action='store_true')
     parser.add_argument('--calibrate',action='store_true')
+    parser.add_argument('--calibrate-from-clicks',type=Path)
     parser.add_argument('--cam-a'); parser.add_argument('--cam-b')
     parser.add_argument('--marks',type=Path,default=HERE/'marks-example.json')
     parser.add_argument('--fov',type=float,default=60.)

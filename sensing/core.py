@@ -27,6 +27,8 @@ def _check_marks(marks):
     m = np.asarray(marks, dtype=float)
     if m.ndim != 2 or m.shape[1] != 3 or len(m) < 4 or not np.isfinite(m).all():
         raise ValueError('at least 4 finite x,y,z marks are required')
+    if np.max(np.abs(m)) > 1000:
+        raise ValueError('mark coordinate exceeds 1000 m')
     if len(np.unique(m, axis=0)) != len(m):
         raise ValueError('duplicate marks')
     floor = m[np.abs(m[:,1]) < 1e-6][:,[0,2]]
@@ -89,6 +91,7 @@ def calibrate(marks, clicks, image_size, fov_degrees=60., estimate_fov=True):
     errors=np.linalg.norm(predicted.reshape(-1,2)-p,axis=1)
     return {'v':1,'image_size':[int(w),int(h)],'intrinsics':K.tolist(),
             'rotation':R.tolist(),'translation':tvec.reshape(3).tolist(),
+            'reprojected_points_px':predicted.reshape(-1,2).tolist(),
             'reprojection_errors_px':errors.tolist(),
             'rms_px':float(np.sqrt(np.mean(errors**2))), 'worst_mark':int(np.argmax(errors)),
             'fov_used_degrees':float(math.degrees(2*math.atan(w/(2*f)))),

@@ -1,0 +1,18 @@
+Running as unit: run-p2661704-i11080149.scope; invocation ID: 9f07df02745f4815b510f9b46e76100f
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0432]: unresolved import `sbf_app::calibration`
+ --> crates/sbf-app/tests/calibration_e4.rs:1:14
+  |
+1 | use sbf_app::calibration::{CalibrationResult, ClickSession, Frame, MarksTable, read_frame, parse_results};
+  |              ^^^^^^^^^^^ could not find `calibration` in `sbf_app`
+
+error[E0432]: unresolved import `sbf_app::center`
+ --> crates/sbf-app/tests/center_e4.rs:1:14
+  |
+1 | use sbf_app::center::{CenterSampler, CenterPhase};
+  |              ^^^^^^ could not find `center` in `sbf_app`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "center_e4") due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `sbf-app` (test "calibration_e4") due to 1 previous error

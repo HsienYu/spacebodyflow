@@ -4,6 +4,8 @@ use sbf_core::pose::{
 };
 use sbf_core::settings::{PlacementMode, Settings};
 use sbf_core::{Engine, Take, Timeline};
+use serde::Serialize;
+use std::io::Write;
 
 #[test]
 fn contract_defaults() {
@@ -13,6 +15,175 @@ fn contract_defaults() {
     assert_eq!(s.initial_xz_m, [3.0, 3.0]);
     assert_eq!(s.placement, PlacementMode::Free);
     assert_eq!(s.pose_listen_addr, "127.0.0.1:9600");
+}
+
+#[test]
+fn saved_center_loads_old_json_and_rejects_invalid_offsets() {
+    let mut old: serde_json::Value =
+        serde_json::from_str(&Settings::default().to_json().unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("room_to_volume_m");
+    assert_eq!(
+        Settings::from_json(&old.to_string())
+            .unwrap()
+            .room_to_volume_m,
+        None
+    );
+    assert_eq!(
+        Settings::from_json(&old.to_string())
+            .unwrap()
+            .center_set_at_utc,
+        None
+    );
+    let mut settings = Settings::default();
+    settings.room_to_volume_m = Some([1.0, 0.0, -2.0]);
+    settings.center_set_at_utc = Some("2026-11-20 22:40 UTC".into());
+    assert_eq!(
+        Settings::from_json(&settings.to_json().unwrap())
+            .unwrap()
+            .room_to_volume_m,
+        settings.room_to_volume_m
+    );
+    settings.room_to_volume_m = Some([f32::NAN, 0.0, 0.0]);
+    assert!(settings.validate().is_err());
+}
+
+#[test]
+fn saved_center_survives_new_tracker_and_clearing_restores_auto_align() {
+    let mut settings = Settings::default();
+    settings.room_to_volume_m = Some([1.0, 0.0, -1.0]);
+    let mut tracker = PoseTracker::new();
+    tracker
+        .ingest(pose(1.0, Space::Room, 1), &settings)
+        .unwrap();
+    assert_eq!(tracker.room_to_volume(), Some([1.0, 0.0, -1.0]));
+    assert_eq!(tracker.dancer_position().unwrap()[0], 2.0);
+    let mut new_source = pose(1.5, Space::Room, 2);
+    new_source.source = "other-source".into();
+    tracker.ingest(new_source, &settings).unwrap();
+    assert_eq!(tracker.room_to_volume(), Some([1.0, 0.0, -1.0]));
+    settings.room_to_volume_m = None;
+    let mut engine = Engine::new(Settings {
+        room_to_volume_m: Some([1.0, 0.0, -1.0]),
+        ..Settings::default()
+    })
+    .unwrap();
+    engine
+        .step_with_pose(Some(pose(1.0, Space::Room, 1)))
+        .unwrap();
+    engine.set_settings(settings).unwrap();
+    engine
+        .step_with_pose(Some(pose(1.0, Space::Room, 2)))
+        .unwrap();
+    assert_eq!(engine.dancer_position().unwrap()[0], 3.0);
+}
+
+#[test]
+fn explicit_align_still_overrides_a_saved_center_until_source_restart() {
+    let mut settings = Settings::default();
+    settings.room_to_volume_m = Some([1.0, 0.0, -1.0]);
+    let mut tracker = PoseTracker::new();
+    tracker
+        .ingest(pose(1.0, Space::Room, 1), &settings)
+        .unwrap();
+    tracker
+        .align(&pose(1.5, Space::Room, 2), &settings)
+        .unwrap();
+    tracker
+        .ingest(pose(1.5, Space::Room, 3), &settings)
+        .unwrap();
+    assert_eq!(tracker.dancer_position().unwrap()[0], 3.0);
+}
+
+#[test]
+fn take_round_trip_carries_saved_center() {
+    let mut settings = small_settings(sbf_core::settings::SimMode::Bounce);
+    settings.room_to_volume_m = Some([0.25, 0.0, -0.5]);
+    let mut engine = Engine::new(settings).unwrap();
+    engine.start_recording().unwrap();
+    engine
+        .step_with_pose(Some(pose(0.1, Space::Room, 1)))
+        .unwrap();
+    let take = engine.stop_recording().unwrap();
+    let mut bytes = Vec::new();
+    take.save(&mut bytes).unwrap();
+    assert_eq!(
+        Take::load(bytes.as_slice())
+            .unwrap()
+            .settings
+            .room_to_volume_m,
+        Some([0.25, 0.0, -0.5])
+    );
+}
+
+#[test]
+fn version_one_take_still_loads_without_a_saved_center() {
+    #[derive(Serialize)]
+    struct OldSettings<'a> {
+        version: u32,
+        volume_size_m: [f32; 3],
+        spacing_m: f32,
+        initial_xz_m: [f32; 2],
+        placement: PlacementMode,
+        mode: sbf_core::settings::SimMode,
+        sensitivity: f32,
+        stiffness: f32,
+        damping: f32,
+        restitution: f32,
+        influence_radius_m: f32,
+        pose_listen_addr: &'a str,
+        keyframe_interval_steps: u32,
+    }
+    #[derive(Serialize)]
+    struct OldTake<'a> {
+        settings: OldSettings<'a>,
+        steps: &'a [sbf_core::take::StepRecord],
+        keyframes: &'a [sbf_core::take::Keyframe],
+    }
+    let settings = small_settings(sbf_core::settings::SimMode::Bounce);
+    let mut engine = Engine::new(settings).unwrap();
+    engine.start_recording().unwrap();
+    engine.step_synthetic(0.0);
+    let take = engine.stop_recording().unwrap();
+    let s = &take.settings;
+    let legacy = OldTake {
+        settings: OldSettings {
+            version: s.version,
+            volume_size_m: s.volume_size_m,
+            spacing_m: s.spacing_m,
+            initial_xz_m: s.initial_xz_m,
+            placement: s.placement,
+            mode: s.mode,
+            sensitivity: s.sensitivity,
+            stiffness: s.stiffness,
+            damping: s.damping,
+            restitution: s.restitution,
+            influence_radius_m: s.influence_radius_m,
+            pose_listen_addr: &s.pose_listen_addr,
+            keyframe_interval_steps: s.keyframe_interval_steps,
+        },
+        steps: &take.steps,
+        keyframes: &take.keyframes,
+    };
+    let body = bincode::serialize(&legacy).unwrap();
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(&body).unwrap();
+    let zipped = encoder.finish().unwrap();
+    let mut bytes = b"SBFT".to_vec();
+    for number in [
+        1u64,
+        s.validate().unwrap() as u64,
+        take.steps.len() as u64,
+        take.keyframes.len() as u64,
+        body.len() as u64,
+        zipped.len() as u64,
+    ] {
+        bytes.extend_from_slice(&number.to_le_bytes());
+    }
+    bytes.extend_from_slice(&crc32fast::hash(&body).to_le_bytes());
+    bytes.extend_from_slice(&zipped);
+    let loaded = Take::load(bytes.as_slice()).unwrap();
+    assert_eq!(loaded.settings.room_to_volume_m, None);
+    assert_eq!(loaded.steps.len(), 1);
 }
 
 #[test]

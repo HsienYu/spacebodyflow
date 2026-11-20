@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::io::{Read, Write};
 
 const MAGIC: [u8; 4] = *b"SBFT";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 const MAX_BODY: u64 = 8_000_000_000;
 /// Exact sparse keyframes omit only dots with position exactly at rest and zero velocity.
 pub const KEYFRAME_EPSILON: f32 = 0.0;
@@ -45,6 +45,54 @@ pub struct Keyframe {
     pub step_index: usize,
     pub full: bool,
     pub dots: Vec<DotState>,
+}
+#[derive(Deserialize)]
+struct LegacySettings {
+    version: u32,
+    volume_size_m: [f32; 3],
+    spacing_m: f32,
+    initial_xz_m: [f32; 2],
+    placement: PlacementMode,
+    mode: SimMode,
+    sensitivity: f32,
+    stiffness: f32,
+    damping: f32,
+    restitution: f32,
+    influence_radius_m: f32,
+    pose_listen_addr: String,
+    keyframe_interval_steps: u32,
+}
+#[derive(Deserialize)]
+struct LegacyTake {
+    settings: LegacySettings,
+    steps: Vec<StepRecord>,
+    keyframes: Vec<Keyframe>,
+}
+impl From<LegacyTake> for Take {
+    fn from(old: LegacyTake) -> Self {
+        let s = old.settings;
+        Self {
+            settings: Settings {
+                version: s.version,
+                volume_size_m: s.volume_size_m,
+                spacing_m: s.spacing_m,
+                initial_xz_m: s.initial_xz_m,
+                room_to_volume_m: None,
+                center_set_at_utc: None,
+                placement: s.placement,
+                mode: s.mode,
+                sensitivity: s.sensitivity,
+                stiffness: s.stiffness,
+                damping: s.damping,
+                restitution: s.restitution,
+                influence_radius_m: s.influence_radius_m,
+                pose_listen_addr: s.pose_listen_addr,
+                keyframe_interval_steps: s.keyframe_interval_steps,
+            },
+            steps: old.steps,
+            keyframes: old.keyframes,
+        }
+    }
 }
 impl Keyframe {
     fn capture(step_index: usize, full: bool, l: &Lattice) -> Self {
@@ -146,7 +194,8 @@ impl Take {
             return Err("wrong take magic".into());
         }
         let number = |i: usize| u64::from_le_bytes(bytes[i..i + 8].try_into().unwrap());
-        if number(4) != VERSION as u64 {
+        let version = number(4);
+        if version != 1 && version != VERSION as u64 {
             return Err("unsupported take version".into());
         }
         let dots = number(12);
@@ -177,12 +226,22 @@ impl Take {
             return Err("take checksum mismatch".into());
         }
         use bincode::Options;
-        let take: Self = bincode::DefaultOptions::new()
-            .with_fixint_encoding()
-            .with_limit(MAX_BODY)
-            .reject_trailing_bytes()
-            .deserialize(&body)
-            .map_err(|e| format!("invalid take body: {e}"))?;
+        let take: Self = if version == 1 {
+            let old: LegacyTake = bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .with_limit(MAX_BODY)
+                .reject_trailing_bytes()
+                .deserialize(&body)
+                .map_err(|e| format!("invalid take body: {e}"))?;
+            old.into()
+        } else {
+            bincode::DefaultOptions::new()
+                .with_fixint_encoding()
+                .with_limit(MAX_BODY)
+                .reject_trailing_bytes()
+                .deserialize(&body)
+                .map_err(|e| format!("invalid take body: {e}"))?
+        };
         if take.settings.validate()? as u64 != dots
             || take.steps.len() as u64 != steps
             || take.keyframes.len() as u64 != keyframes
@@ -295,8 +354,9 @@ impl Engine {
         if grid && self.recording.is_some() {
             return Err("volume or spacing cannot change while recording".into());
         }
-        let placement_changed =
-            s.initial_xz_m != self.settings.initial_xz_m || s.placement != self.settings.placement;
+        let placement_changed = s.initial_xz_m != self.settings.initial_xz_m
+            || s.placement != self.settings.placement
+            || s.room_to_volume_m != self.settings.room_to_volume_m;
         if grid {
             self.lattice = Lattice::new(&s)?;
             self.step_index = 0;

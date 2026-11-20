@@ -1,0 +1,12 @@
+Running as unit: run-p2712511-i11110209.scope; invocation ID: add267e3926e40a99f35d0b6253aa01a
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-core)
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.54s
+     Running tests/preview_e4.rs (target/debug/deps/preview_e4-7c1b8e584ea89220)
+
+running 3 tests
+test helper_receives_metacharacter_id_as_one_argument ... ok
+test back_and_drop_kill_both_helpers_and_grandchildren ... ok
+test missing_helper_prepares_in_background_before_preview_launch ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.25s

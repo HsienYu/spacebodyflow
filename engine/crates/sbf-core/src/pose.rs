@@ -205,6 +205,9 @@ impl PoseTracker {
         }
         let raw = joints(&p);
         let pelvis = raw.get("pelvis").copied();
+        if self.room_offset.is_none() {
+            self.room_offset = s.room_to_volume_m;
+        }
         if p.space == Space::Room
             && s.placement == PlacementMode::Free
             && self.room_offset.is_none()

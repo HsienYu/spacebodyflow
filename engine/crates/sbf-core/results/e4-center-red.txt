@@ -1,0 +1,99 @@
+Running as unit: run-p2650923-i11021279.scope; invocation ID: 6e417f6469894eeebec1d9dae0346775
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling unicode-ident v1.0.27
+   Compiling simd-adler32 v0.3.10
+   Compiling either v1.19.0
+   Compiling miniz_oxide v0.9.1
+   Compiling memchr v2.8.3
+   Compiling rayon v1.12.0
+   Compiling serde_json v1.0.145
+   Compiling flate2 v1.1.11
+   Compiling syn v2.0.119
+   Compiling serde_derive v1.0.228
+   Compiling serde v1.0.228
+   Compiling bincode v1.3.3
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-core)
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:22:63
+   |
+22 |     assert_eq!(Settings::from_json(&old.to_string()).unwrap().room_to_volume_m, None);
+   |                                                               ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:24:14
+   |
+24 |     settings.room_to_volume_m = Some([1.0, 0.0, -2.0]);
+   |              ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:25:75
+   |
+25 |     assert_eq!(Settings::from_json(&settings.to_json().unwrap()).unwrap().room_to_volume_m, settings.room_to_volume_m);
+   |                                                                           ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:25:102
+   |
+25 |     assert_eq!(Settings::from_json(&settings.to_json().unwrap()).unwrap().room_to_volume_m, settings.room_to_volume_m);
+   |                                                                                                      ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:26:14
+   |
+26 |     settings.room_to_volume_m = Some([f32::NAN, 0.0, 0.0]);
+   |              ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:33:14
+   |
+33 |     settings.room_to_volume_m = Some([1.0, 0.0, -1.0]);
+   |              ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:42:14
+   |
+42 |     settings.room_to_volume_m = None;
+   |              ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0560]: struct `Settings` has no field named `room_to_volume_m`
+  --> crates/sbf-core/tests/core.rs:43:45
+   |
+43 |     let mut engine = Engine::new(Settings { room_to_volume_m: Some([1.0, 0.0, -1.0]), ..Settings::default() }).unwrap();
+   |                                             ^^^^^^^^^^^^^^^^ `Settings` does not have this field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:53:14
+   |
+53 |     settings.room_to_volume_m = Some([0.25, 0.0, -0.5]);
+   |              ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+error[E0609]: no field `room_to_volume_m` on type `Settings`
+  --> crates/sbf-core/tests/core.rs:60:63
+   |
+60 |     assert_eq!(Take::load(bytes.as_slice()).unwrap().settings.room_to_volume_m, Some([0.25, 0.0, -0.5]));
+   |                                                               ^^^^^^^^^^^^^^^^ unknown field
+   |
+   = note: available fields are: `version`, `volume_size_m`, `spacing_m`, `initial_xz_m`, `placement` ... and 8 others
+
+Some errors have detailed explanations: E0560, E0609.
+For more information about an error, try `rustc --explain E0560`.
+error: could not compile `sbf-core` (test "core") due to 10 previous errors

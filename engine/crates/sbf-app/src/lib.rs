@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod calibration;
+pub mod center;
 pub mod sensing;
 
 pub struct AppState {
