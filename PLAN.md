@@ -26,6 +26,17 @@ Workflow: Hybrid verification (Section 7) -- user classified it as hardware / re
 - UI language: English only (user, 2026-11-17); no zh_TW strings needed in the app.
 - Toolchain note: Mac rustc 1.89.0, studio 1.98.1; pin with rust-toolchain.toml.
 
+## Decisions (user, 2026-11-20)
+
+- lattice-viewer judged usable by the user ("上次的測試可以使用蠻好的"); 5 cm interactive fps not reported.
+- Stage-1 sensing: two RGB cameras with triangulation, replacing monocular (closes the multi-camera decision of 2026-11-17).
+- Calibration: taped floor marks at measured distances, not a printed ChArUco board.
+- Cameras: any two of the MacBook built-in camera, an iPhone (Continuity Camera), an OBSBOT, or a USB webcam; the user picks them in the software by name ("都有可能 要可以選擇"). OBSBOT auto-tracking and zoom must be off; cameras stay fixed after calibration.
+- Next build: the app sets the volume size and the dancer's initial position, records a take on a timeline, and exports STL in addition to PLY and glTF.
+- STL export offers both: (a) each dot as a small cube, size settable, all dots or only displaced ones (for Blender and Rhino); (b) a closed, watertight surface around the displaced dots (for 3D printing).
+- The dancer must not stay locked to the centre of the volume: the dancer moves through the volume as they move in the room; locking stays available as an option (user, mid-turn 2026-11-20: "舞者目前是鎖定在中心 要可以解鎖").
+- Classification (coordinator): engine features (volume, initial position, lattice sim, timeline, recording, export) are kept product work, so full TDD (Section 5) in a new crate, porting spike code through tests; two-camera sensing is hybrid (Section 7): calibration and triangulation math under tests, the camera path under a manual protocol.
+
 ## Tasks
 
 - [done] Create repo on studio, private GitHub remote, and the Mac test checkout with push-to-checkout sync.
@@ -92,11 +103,38 @@ Reading:
 
 - [done] lattice-bench: CPU (rayon) and GPU (wgpu compute) sim plus instanced dot rendering; timings at spacings 20, 10, 7.5 and 5 cm on studio and the M3 Max (findings above; tests 8 passed, rerun by coordinator).
 - [done] pose-spike tooling: MediaPipe and Apple Vision 3D sources sending pose stream v0, floor calibration (reusable normalized points), receiver with summarize; receiver 7 and calibration 6 tests rerun by coordinator; Swift builds on the Mac; Mac venv, model hash and receiver pre-installed. Note: apple-vision stamps t_capture_ns at frame arrival, not the camera presentation time, so its processing latency excludes capture-pipeline delay.
-- [todo] Execute `tests/manual/pose-latency.md` on the Mac (user, at the Mac).
+- [done] Execute `tests/manual/pose-latency.md` on the Mac -- superseded 2026-11-20 by the two-camera protocol (monocular is no longer the stage-1 path); not executed beyond the first MediaPipe measurement above.
 - [done] lattice-viewer tooling (user approved 2026-11-17): windowed prototype, synthetic or live MediaPipe pose (port 9601), bounce/persist, sliders incl. rest-dot opacity and dot size, spacing switch, screenshot mode. Coordinator verified: 6 tests rerun, screenshots inspected on studio (Vulkan) and the Mac (Metal; 10 cm sim 0.48 ms, 5 cm sim 1.40 ms, 5 cm CPU render submit 8.3 ms), launcher fixed for macOS bash 3.2.
-- [todo] User tries lattice-viewer on the Mac (synthetic, then --live) and judges look, defaults and interactive fps, especially at 5 cm.
-- [todo] User decision pending: multi-camera sensing (2-3 RGB cameras, per-camera 2D pose, calibration with a ChArUco board, time alignment, triangulation to room space, sent as pose stream v0) as the stage-1 sensing path instead of monocular. Open questions to the user: camera models on hand (built-in, iPhone, OBSBOT; OBSBOT auto-tracking and zoom must be off), tripods or mounts, printing an A3+ ChArUco board, USB ports, and the performance lighting (bright, stage lights, or dark; dark favours IR-capable cameras or OAK-D Pro). RGB-D was discussed and not preferred for a 6 m volume on the Mac.
+- [done] User tries lattice-viewer on the Mac and judges look and defaults: usable (2026-11-20); 5 cm interactive fps not reported.
+- [done] User decision 2026-11-20: two cameras, taped floor marks. Original item: multi-camera sensing (2-3 RGB cameras, per-camera 2D pose, calibration with a ChArUco board, time alignment, triangulation to room space, sent as pose stream v0) as the stage-1 sensing path instead of monocular. Open questions to the user: camera models on hand (built-in, iPhone, OBSBOT; OBSBOT auto-tracking and zoom must be off), tripods or mounts, printing an A3+ ChArUco board, USB ports, and the performance lighting (bright, stage lights, or dark; dark favours IR-capable cameras or OAK-D Pro). RGB-D was discussed and not preferred for a 6 m volume on the Mac.
 - [todo] Findings and decisions: density ceiling, CPU vs GPU authoritative sim, pose path.
+
+## Build phase (started 2026-11-20)
+
+Engine work is kept product code: full TDD (Section 5). Two-camera sensing is hybrid (Section 7): calibration, pairing and triangulation math under tests; the camera path verified by the user on the Mac with `tests/manual/two-camera.md`. Nothing on studio, and nothing over SSH to the Mac, can open a camera, so no worker claims camera behaviour. Production code never depends on `experiments/`; spike code moves by copy, red then green. Specs: `docs/specs/`.
+
+### Contracts (coordinator-owned)
+
+- **Pose stream v0, unchanged**, plus: default UDP target and engine listen address `127.0.0.1:9600` for every source and the engine (the viewer's 9601 was a spike-only workaround). The two-camera source sends `"source": "mediapipe-stereo"`, `"space": "room"`. `conf` in [0, 1]: a joint triangulated from both cameras carries the lower of the two per-camera confidences; a joint seen by only one camera is placed on that camera's ray at the distance of its last triangulated position if that is at most 0.5 s old, with `conf` = 0.5 x the camera's confidence (so conf <= 0.5 marks a one-camera joint); otherwise it is omitted. `t_capture_ns` is the earlier of the two paired frames' arrival times.
+- **Room frame** (defined by the taped marks): origin at mark 0 on the floor, x and z on the floor, y up, right-handed, metres.
+- **Volume frame** (engine): origin at a floor corner of the volume, x in [0, W], y in [0, H], z in [0, D], y up, metres. Volume = room + `room_to_volume` offset (translation only in this phase; the tape x axis is the volume x axis).
+- **Dancer placement** (engine):
+  - `Free`: joints move with the dancer. `room_to_volume` is set by "Align": offset = initial position - current pelvis floor position (x, z; y offset 0). Default for `space: room` streams. Align happens on demand and automatically on the first pose after connect.
+  - `Locked`: pelvis pinned to the initial position (x, z on the floor; pelvis height from the pose), limbs relative to it; the spike viewer's behaviour.
+  - A `space: camera` stream can only be `Locked`; `Free` is refused with a visible reason.
+  - Initial position: (x, z) in the volume frame, default the volume centre, settable.
+- **Snapshot** (the only input to export; defined in `sbf-export`, `sbf-core` converts into it): `volume_size_m: [f32; 3]`, `spacing_m: f32`, `rest`, `position`, `velocity`: `Vec<[f32; 3]>` of equal length, volume frame, metres and m/s. No dancer geometry.
+- **Export units**: PLY and glTF in metres (glTF is metres by definition); STL in millimetres (slicers read STL as mm), with the scale factor tested.
+- **Engine layout**: Cargo workspace `engine/` (members `crates/*`, toolchain 1.98.1). `crates/sbf-core` (volume, lattice, sim, pose input, placement, recording, timeline), `crates/sbf-export` (PLY, glTF, STL), later `crates/sbf-app` (window and UI). Each worker owns only its crate; the coordinator resolves `engine/Cargo.lock` at merge.
+
+### Tasks
+
+- [todo] S1 two-camera sensing (`sensing/`, `tests/sensing/`, `tests/manual/two-camera.md`): spec `docs/specs/s1-two-camera-sensing.md`.
+- [todo] E1 engine core (`engine/crates/sbf-core`): spec `docs/specs/e1-engine-core.md`.
+- [todo] X1 export (`engine/crates/sbf-export`): spec `docs/specs/x1-export.md`.
+- [todo] Cross-vendor review of S1, E1, X1 (Claude Opus 5.5 high, since Codex writes them).
+- [todo] E2 app (`engine/crates/sbf-app`): window, volume and dancer settings, Free/Locked, record, timeline with jog/shuttle, export dialog, Mac launcher. Spec written after E1 and X1 merge, against their real APIs.
+- [todo] User runs `tests/manual/two-camera.md` on the Mac with taped marks and two cameras; results recorded here.
 
 ## Handoff Log
 
@@ -122,3 +160,15 @@ Reading:
 - Decisions: Recommended multi-camera RGB (2-3 cameras, triangulation) over monocular and over RGB-D for this project (6 m volume, Mac, one dancer, live); suggested IR-capable cameras if the performance is dark. The user is thinking it over (no decision).
 - Next steps: When the user decides, write the multi-camera spike spec (calibration tool, per-camera 2D pose, time alignment, triangulation, accuracy/jitter/bone-length/latency measurements) and dispatch it. Spike worktrees under ~/orca/workspaces/spacebodyflow/ (lattice-bench, pose-spike, lattice-viewer) are merged and can be removed once no follow-up is expected.
 - Open questions: Camera hardware, mounts, calibration board, performance lighting (see the pending decision above).
+
+### 2026-11-20 20:37 CET -- Claude Code (coordinator, user-driven session)
+- State: Coordination handed over from the CTO seat (cto-a9); the user now drives the project from this session. No work since 2026-11-17 01:30 CET. Two commits landed after the previous entry: cea1255 (Mac launchers: dead-code warning silenced, cargo builds quietly, pip reinstalls only when the SHA-256 of requirements.txt changes) and 5e8d782 (`run-viewer-mac.sh --live` waits up to 20 s for MediaPipe's "Streaming pose from ..." line, logs to `runs/viewer-live-*.log`, and on failure prints the log tail and how to pick another camera instead of opening a viewer with no pose). The user's one `--live` try failed silently (the reason for 5e8d782); there is no record that the user has run either launcher since. main is at 5e8d782 on studio, origin and mac.
+- Decisions: None new. Open `[todo]` items are unchanged: pose-latency protocol on the Mac, the user's lattice-viewer trial (synthetic, then `--live`, fps at 5 cm), the multi-camera decision, then the density / CPU-vs-GPU / pose-path findings.
+- Next steps: Wait for the user's lattice-viewer and pose-latency results and the multi-camera decision; on a yes, write and dispatch the multi-camera spike spec (Codex first, cross-vendor review). The three merged spike worktrees under `~/orca/workspaces/spacebodyflow/` (local branches spike/lattice-bench, spike/lattice-viewer, spike/pose-2, plus spike/pose and the remote HsienYu/* worker branches) can be removed after the user confirms no follow-up needs them. The spike register in `experiments/README.md` still lists all three as `active`, and pose-spike's branch there is `spike/pose` while the worktree is on `spike/pose-2`; settle both when the findings close.
+- Open questions: Camera hardware, mounts, ChArUco board printing, USB ports and performance lighting (user). WiFi CSI vs mmWave for the later stage is still undecided.
+
+### 2026-11-20 21:02 CET -- Claude Code (coordinator, user-driven session)
+- State: The user judged lattice-viewer usable and decided the build phase (Decisions 2026-11-20): two cameras chosen by name, taped floor marks, volume and initial-position settings, an unlockable dancer, recording and timeline, STL export in two forms. Build-phase contracts written into this plan; three specs in `docs/specs/` (S1 two-camera sensing, E1 engine core, X1 export); empty Cargo workspace `engine/` created (members `crates/*`, toolchain 1.98.1). Housekeeping with the user's approval: the three settled spike workers released (`worker-release`, transcripts archived), their worktrees removed with `orca worktree rm --delete-branch` after checking the five conditions (merged, clean, only build caches and two synthetic runs ignored, no process left, not used by the coordinator), and the merged local branches spike/pose, HsienYu/spacebodyflow-lattice-bench and HsienYu/spacebodyflow-lattice-viewer deleted with `git branch -d`. `tests/manual/pose-latency.md` superseded by the two-camera protocol.
+- Decisions: Export split from the engine core into its own crate and worker, because the watertight STL surface is the part most likely to absorb a single worker's time and it only needs the Snapshot contract. One UDP default (9600) for every source and the engine. One-camera joints in the fused stream: ray at the last triangulated distance for up to 0.5 s, conf halved. E2 (app/UI) spec waits for the E1 and X1 APIs.
+- Next steps: Dispatch S1, E1, X1 to Codex gpt-6-sol one at a time (new worktree each, wait for `input_accepted` between starts), then a background `check --wait`. On each worker_done: rerun the suite in the worktree, review the diff, merge, resolve `engine/Cargo.lock`, cross-vendor review (Claude Opus 5.5 high).
+- Open questions: None for the user right now; the two-camera protocol needs the user, two cameras and tape once S1 lands.
