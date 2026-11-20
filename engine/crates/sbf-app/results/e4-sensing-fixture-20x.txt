@@ -1,0 +1,300 @@
+Running as unit: run-p2654142-i11068731.scope; invocation ID: 89c0dddad6944935aae398d384ecced3
+RUN 1
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 2
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 3
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 4
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.02s
+
+RUN 5
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.02s
+
+RUN 6
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 7
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 8
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 9
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 10
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 11
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 12
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 13
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 14
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 15
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 16
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.02s
+
+RUN 17
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
+
+RUN 18
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 19
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test failure_and_same_camera_guard ... ok
+test missing_marks_can_be_copied_once ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test drop_terminates_slow_camera_listing ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.04s
+
+RUN 20
+
+running 9 tests
+test rapid_restart_never_overwrites_a_source_log ... ok
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test drop_terminates_slow_camera_listing ... ok
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test uncalibrated_source_gives_an_in_app_action ... ok
+test stop_and_drop_terminate_process_group ... ok
+test opened_without_frames_times_out ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.03s
