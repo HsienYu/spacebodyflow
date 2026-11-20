@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+venv="$here/.venv"
+if [[ ! -x "$venv/bin/python" ]]; then /opt/homebrew/bin/python3.11 -m venv "$venv"; fi
+req="$here/requirements.txt"
+stamp="$venv/.requirements.sha256"
+want="$(shasum -a 256 "$req" | cut -d' ' -f1)"
+if [[ ! -f "$stamp" || "$(cat "$stamp")" != "$want" ]]; then
+  "$venv/bin/python" -m pip install --disable-pip-version-check -r "$req"
+  printf '%s\n' "$want" > "$stamp"
+fi
+if [[ "${1:-}" == --analyze ]]; then shift; exec "$venv/bin/python" "$here/analyze.py" "$@"; fi
+src="$here/CameraCapture.swift"
+app="$here/camera-capture"
+if [[ ! -x "$app" || "$src" -nt "$app" ]]; then swiftc -O "$src" -o "$app"; fi
+if [[ "${1:-}" == --list-cameras ]]; then exec "$venv/bin/python" "$here/main.py" --list-cameras; fi
+"$here/get_model.sh"
+exec "$venv/bin/python" "$here/main.py" "$@"

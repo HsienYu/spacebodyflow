@@ -7,3 +7,10 @@
 node_modules/
 __pycache__/
 .venv/
+
+sensing/runs/
+sensing/marks.json
+sensing/.venv/
+sensing/pose_landmarker_full.task
+sensing/camera-capture
+tests/sensing/results/

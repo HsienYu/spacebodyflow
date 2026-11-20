@@ -1,0 +1,228 @@
+"""Two-camera MediaPipe source. Arrival timestamps are taken after raw frame transfer."""
+import argparse
+import csv
+from datetime import datetime, timezone
+import hashlib
+import json
+import logging
+import os
+from pathlib import Path
+import queue
+import select
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import cv2
+import numpy as np
+
+from core import NAMES, JointTracker, Pairer, PoseSender, calibrate, load_calibration, load_marks, select_camera
+
+HERE=Path(__file__).resolve().parent
+
+
+def devices():
+    p=subprocess.run([str(HERE/'camera-capture'),'--list'],capture_output=True,text=True,check=True)
+    return json.loads(p.stdout)
+
+
+def read_exact(fd,n,timeout=5):
+    parts=[]; remaining=n; deadline=time.monotonic()+timeout
+    while remaining:
+        ready,_,_=select.select([fd],[],[],max(0,deadline-time.monotonic()))
+        if not ready: raise RuntimeError('camera delivered no frame within 5 s; check Camera permission, then run --list-cameras')
+        chunk=os.read(fd,remaining)
+        if not chunk: raise RuntimeError('camera capture exited; check Camera permission and run --list-cameras')
+        parts.append(chunk); remaining-=len(chunk)
+    return b''.join(parts)
+
+
+class Capture:
+    def __init__(self,device):
+        self.device=device
+        self.proc=subprocess.Popen([str(HERE/'camera-capture'),'--id',device['id']],stdout=subprocess.PIPE,stderr=None,bufsize=0)
+    def read(self):
+        fd=self.proc.stdout.fileno()
+        width,height,stride=struct.unpack('<III',read_exact(fd,12))
+        if not (1<=width<=4096 and 1<=height<=4096 and width*4<=stride<=width*8):
+            raise RuntimeError('camera returned an invalid frame size')
+        raw=read_exact(fd,stride*height)
+        arrival=time.monotonic_ns()
+        bgra=np.ndarray((height,width,4),dtype=np.uint8,buffer=raw,strides=(stride,4,1))
+        return arrival,cv2.cvtColor(bgra,cv2.COLOR_BGRA2RGB)
+    def close(self):
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try: self.proc.wait(timeout=2)
+            except subprocess.TimeoutExpired: self.proc.kill(); self.proc.wait(timeout=2)
+        self.proc.stdout.close()
+
+
+def click_marks(capture,marks):
+    label=f"Click {len(marks)} marks: {capture.device['name']} | Enter accept, r reset, Esc cancel"
+    points=[]; cv2.namedWindow(label,cv2.WINDOW_NORMAL)
+    def callback(event,x,y,flags,param):
+        if event==cv2.EVENT_LBUTTONDOWN and len(points)<len(marks): points.append((x,y))
+    cv2.setMouseCallback(label,callback)
+    try:
+        while True:
+            _,frame=capture.read()
+            shown=cv2.cvtColor(frame,cv2.COLOR_RGB2BGR)
+            for i,(x,y) in enumerate(points):
+                cv2.circle(shown,(x,y),6,(0,255,0),-1)
+                cv2.putText(shown,str(i),(x+8,y),cv2.FONT_HERSHEY_SIMPLEX,.8,(0,255,0),2)
+            cv2.imshow(label,shown)
+            key=cv2.waitKey(1)&255
+            if key==27: raise RuntimeError('calibration cancelled')
+            if key in (ord('r'),ord('R')): points.clear()
+            if key in (10,13) and len(points)==len(marks):
+                return points,(frame.shape[1],frame.shape[0])
+    finally: cv2.destroyWindow(label)
+
+
+def calibration_path(device):
+    digest=hashlib.sha256(device['id'].encode()).hexdigest()[:16]
+    return HERE/'runs'/'calibration'/f'{digest}.json'
+
+
+def calibrate_camera(capture,marks,fov):
+    clicks,size=click_marks(capture,marks)
+    result=calibrate(marks,clicks,size,fov)
+    result['camera_name']=capture.device['name']; result['camera_id']=capture.device['id']
+    path=calibration_path(capture.device); path.parent.mkdir(parents=True,exist_ok=True)
+    path.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
+    print(f"{capture.device['name']} ({capture.device['id']}): RMS {result['rms_px']:.2f} px; largest error mark {result['worst_mark']} = {result['reprojection_errors_px'][result['worst_mark']]:.2f} px; FOV {result['fov_used_degrees']:.1f} degrees")
+    if result['rms_px']>5: print('WARNING: RMS exceeds 5 px; recheck mark order, clicks, camera movement, and zoom before measuring.',file=sys.stderr)
+    return result
+
+
+def landmarks(result,size):
+    if not result.pose_landmarks: return {}
+    pts=result.pose_landmarks[0]
+    w,h=size
+    values={name:((float(pts[i].x*w),float(pts[i].y*h)),float(np.clip(pts[i].visibility,0,1))) for i,name in NAMES.items() if pts[i].visibility>=.2}
+    for derived,left,right in [('pelvis','left_hip','right_hip'),('neck','left_shoulder','right_shoulder')]:
+        if left in values and right in values:
+            a,ca=values[left]; b,cb=values[right]
+            values[derived]=(((a[0]+b[0])/2,(a[1]+b[1])/2),min(ca,cb))
+    if 'nose' in values: values['head']=values['nose']
+    return values
+
+
+def worker(side,capture,first_frame,size,output,errors,stop,model):
+    try:
+        import mediapipe as mp
+        from mediapipe.tasks import python
+        from mediapipe.tasks.python import vision
+        options=vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.VIDEO,num_poses=1)
+        with vision.PoseLandmarker.create_from_options(options) as detector:
+            last_ms=-1; pending=first_frame
+            while not stop.is_set():
+                arrival,frame=pending if pending is not None else capture.read()
+                pending=None
+                image=mp.Image(image_format=mp.ImageFormat.SRGB,data=frame)
+                stamp=max(last_ms+1,arrival//1_000_000); last_ms=stamp
+                found=detector.detect_for_video(image,stamp)
+                output.put((side,(arrival,landmarks(found,size))))
+    except Exception as exc:
+        errors.put((side,str(exc))); stop.set()
+
+
+def run(args):
+    all_devices=devices()
+    if args.list_cameras:
+        for d in all_devices: print(f"{d['name']}\t{d['id']}")
+        return
+    if not args.cam_a or not args.cam_b: raise ValueError('--cam-a and --cam-b are required; run --list-cameras')
+    da=select_camera(all_devices,args.cam_a); db=select_camera(all_devices,args.cam_b)
+    if da['id']==db['id']: raise ValueError('two distinct cameras are required')
+    marks=load_marks(args.marks) if args.calibrate else None
+    captures=[]
+    try:
+        for d in (da,db):
+            cap=Capture(d); captures.append(cap)
+            first=cap.read()
+            print(f"Opened: {d['name']} ({d['id']}); {first[1].shape[1]}x{first[1].shape[0]}",flush=True)
+            cap.first=first
+        if args.calibrate:
+            for cap in captures: calibrate_camera(cap,marks,args.fov)
+            return
+        cals=[]
+        for cap in captures:
+            size=(cap.first[1].shape[1],cap.first[1].shape[0])
+            path=calibration_path(cap.device)
+            if not path.exists(): raise ValueError(f'no calibration for {cap.device["name"]}; run with --calibrate first')
+            cal=load_calibration(path,cap.device,size)
+            print(f"Calibration: {cap.device['name']} RMS {cal['rms_px']:.2f} px")
+            if cal['rms_px']>5: print('WARNING: calibration RMS above 5 px; consider recalibration.',file=sys.stderr)
+            cals.append(cal)
+        host,port=args.target.rsplit(':',1)
+        sender=PoseSender((host,int(port)))
+        run_dir=HERE/'runs'/datetime.now(timezone.utc).strftime('stereo-%Y%m%dT%H%M%S%fZ')
+        run_dir.mkdir(parents=True)
+        logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',handlers=[logging.StreamHandler(),logging.FileHandler(run_dir/'run.log')])
+        print(f'Run log: {run_dir / "run.log"}')
+        stream=open(run_dir/'joints.csv','w',newline='',encoding='utf-8')
+        writer=csv.writer(stream); writer.writerow(['frame','t_capture_ns','name','x','y','z','conf'])
+        q=queue.Queue(maxsize=8); errors=queue.Queue(); stop=threading.Event()
+        threads=[]
+        for side,cap in zip('ab',captures):
+            size=(cap.first[1].shape[1],cap.first[1].shape[0])
+            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task'),daemon=True)
+            thread.start(); threads.append(thread)
+        tracker=JointTracker(np.asarray(cals[0]['intrinsics']),
+                             (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
+                             (np.asarray(cals[1]['rotation']),np.asarray(cals[1]['translation'])),
+                             np.asarray(cals[1]['intrinsics']))
+        pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]
+        last_report=time.monotonic(); last_seen=time.monotonic()
+        try:
+            while True:
+                if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
+                if stop.is_set(): break
+                try: side,item=q.get(timeout=.1)
+                except queue.Empty:
+                    if time.monotonic()-last_seen>5: raise RuntimeError('camera stalled for 5 s; run --list-cameras and check connection')
+                    continue
+                last_seen=time.monotonic(); counts[side]+=1
+                for a,b,skew in pairer.push(side,item):
+                    t_capture=min(a[0],b[0]); joints=[]
+                    for name in sorted(set(a[1])|set(b[1])):
+                        pa,ca=a[1].get(name,(None,0)); pb,cb=b[1].get(name,(None,0))
+                        joint=tracker.update(name,pa,ca,pb,cb,t_capture)
+                        if joint: joints.append(joint)
+                    msg=sender.send(t_capture,joints)
+                    pairs+=1; misses+=not bool(joints); skews.append(skew/1e6); latencies.append((msg['t_send_ns']-t_capture)/1e6)
+                    for j in joints: writer.writerow([msg['frame'],t_capture,j['name'],j['x'],j['y'],j['z'],j['conf']])
+                now=time.monotonic()
+                if now-last_report>=1:
+                    duration=now-last_report
+                    logging.info('fps_a=%.1f fps_b=%.1f pair_rate=%.1f skew_ms_p95=%.1f latency_ms_p95=%.1f tracking_loss_pct=%.1f dropped_a=%d dropped_b=%d',counts['a']/duration,counts['b']/duration,pairs/duration,float(np.percentile(skews,95)) if skews else 0,float(np.percentile(latencies,95)) if latencies else 0,100*misses/max(1,pairs),pairer.dropped_a,pairer.dropped_b)
+                    stream.flush(); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; last_report=now
+        except KeyboardInterrupt: pass
+        finally:
+            stop.set(); sender.close(); stream.close()
+            for cap in captures: cap.close()
+            for thread in threads: thread.join(timeout=2)
+    finally:
+        for cap in captures:
+            if cap.proc.poll() is None: cap.close()
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--list-cameras',action='store_true')
+    parser.add_argument('--calibrate',action='store_true')
+    parser.add_argument('--cam-a'); parser.add_argument('--cam-b')
+    parser.add_argument('--marks',type=Path,default=HERE/'marks-example.json')
+    parser.add_argument('--fov',type=float,default=60.)
+    parser.add_argument('--pair-ms',type=float,default=17.,help='maximum arrival-time difference, half of a 30 fps frame period')
+    parser.add_argument('--target',default='127.0.0.1:9600')
+    args=parser.parse_args()
+    try: run(args)
+    except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
+        parser.exit(2,f'Error: {exc}\n')
+
+if __name__=='__main__': main()
