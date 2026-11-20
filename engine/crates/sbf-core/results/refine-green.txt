@@ -1,0 +1,16 @@
+Running as unit: run-p2018367-i10370482.scope; invocation ID: a402c7be20a84cca8110510f68b5f897
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.32s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 7 tests
+test contract_defaults ... ok
+test free_align_locked_camera_and_synthetic ... ok
+test pose_rejects_hostile_packets_and_tracks_velocity ... ok
+test recording_refuses_grid_change_and_take_rejects_corruption ... ok
+test settings_validation_and_json ... ok
+test record_seek_and_timeline_are_exact_in_both_modes ... ok
+test lattice_geometry_modes_and_parallel_identity ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+

@@ -1,0 +1,23 @@
+Running as unit: run-p2053849-i10450986.scope; invocation ID: 1320aec84d1e42d3b859807577c3d8b0
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.68s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 1 test
+test pose_rejects_hostile_packets_and_tracks_velocity ... FAILED
+
+failures:
+
+---- pose_rejects_hostile_packets_and_tracks_velocity stdout ----
+
+thread 'pose_rejects_hostile_packets_and_tracks_velocity' (2054259) panicked at crates/sbf-core/tests/core.rs:95:27:
+called `Result::unwrap()` on an `Err` value: "pose needs pelvis or both hips"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    pose_rejects_hostile_packets_and_tracks_velocity
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-core --test core`

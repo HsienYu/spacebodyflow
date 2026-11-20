@@ -1,0 +1,10 @@
+Running as unit: run-p2084111-i10518884.scope; invocation ID: 94d04f26c526471a9b8b95d8e9295ddd
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 1 test
+test free_align_locked_camera_and_synthetic ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.05s
+

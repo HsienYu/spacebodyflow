@@ -1,0 +1,56 @@
+Running as unit: run-p2005118-i10361942.scope; invocation ID: 0d1d5c7eca64485d9188205c906775ae
+warning: unused variable: `sn`
+   --> crates/sbf-core/src/pose.rs:168:39
+    |
+168 |     let turn=0.65*(t*0.55).sin();let (sn,cs)=turn.sin_cos();
+    |                                       ^^ help: if this is intentional, prefix it with an underscore: `_sn`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `cs`
+   --> crates/sbf-core/src/pose.rs:168:42
+    |
+168 |     let turn=0.65*(t*0.55).sin();let (sn,cs)=turn.sin_cos();
+    |                                          ^^ help: if this is intentional, prefix it with an underscore: `_cs`
+
+warning: unused variable: `crouch`
+   --> crates/sbf-core/src/pose.rs:169:9
+    |
+169 |     let crouch=0.45*(t*1.2).sin().max(0.0);let jump=0.35*(t*1.8).sin().max(0.0);
+    |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_crouch`
+
+warning: unused variable: `jump`
+   --> crates/sbf-core/src/pose.rs:169:48
+    |
+169 |     let crouch=0.45*(t*1.2).sin().max(0.0);let jump=0.35*(t*1.8).sin().max(0.0);
+    |                                                ^^^^ help: if this is intentional, prefix it with an underscore: `_jump`
+
+warning: method `restore` is never used
+  --> crates/sbf-core/src/lattice.rs:33:19
+   |
+19 | impl Lattice {
+   | ------------ method in this implementation
+...
+33 |     pub(crate) fn restore(&mut self, index: usize, pos: [f32;3], vel: [f32;3]) {
+   |                   ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `sbf-core` (lib) generated 5 warnings (run `cargo fix --lib -p sbf-core` to apply 4 suggestions)
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+error[E0432]: unresolved imports `sbf_core::Engine`, `sbf_core::Take`, `sbf_core::Timeline`
+ --> crates/sbf-core/tests/core.rs:4:16
+  |
+4 | use sbf_core::{Engine, Take, Timeline};
+  |                ^^^^^^  ^^^^  ^^^^^^^^ no `Timeline` in the root
+  |                |       |
+  |                |       no `Take` in the root
+  |                no `Engine` in the root
+  |
+  = help: consider importing one of these structs instead:
+          std::io::Take
+          std::iter::Take
+          core::iter::Take
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-core` (test "core") due to 1 previous error

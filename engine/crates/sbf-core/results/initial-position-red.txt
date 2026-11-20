@@ -1,0 +1,25 @@
+Running as unit: run-p2081990-i10483498.scope; invocation ID: 25445df4adc24dc386bed029b30c92bd
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 1 test
+test free_align_locked_camera_and_synthetic ... FAILED
+
+failures:
+
+---- free_align_locked_camera_and_synthetic stdout ----
+
+thread 'free_align_locked_camera_and_synthetic' (2082205) panicked at crates/sbf-core/tests/core.rs:123:5:
+assertion `left == right` failed
+  left: 3.0
+ right: 4.0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    free_align_locked_camera_and_synthetic
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.06s
+
+error: test failed, to rerun pass `-p sbf-core --test core`

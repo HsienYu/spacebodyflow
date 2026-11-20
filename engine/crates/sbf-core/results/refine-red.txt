@@ -1,0 +1,47 @@
+Running as unit: run-p2013472-i10362215.scope; invocation ID: 98096058f10d42d2a2c33a854a029324
+warning: unused variable: `sn`
+   --> crates/sbf-core/src/pose.rs:168:39
+    |
+168 |     let turn=0.65*(t*0.55).sin();let (sn,cs)=turn.sin_cos();
+    |                                       ^^ help: if this is intentional, prefix it with an underscore: `_sn`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `cs`
+   --> crates/sbf-core/src/pose.rs:168:42
+    |
+168 |     let turn=0.65*(t*0.55).sin();let (sn,cs)=turn.sin_cos();
+    |                                          ^^ help: if this is intentional, prefix it with an underscore: `_cs`
+
+warning: unused variable: `crouch`
+   --> crates/sbf-core/src/pose.rs:169:9
+    |
+169 |     let crouch=0.45*(t*1.2).sin().max(0.0);let jump=0.35*(t*1.8).sin().max(0.0);
+    |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_crouch`
+
+warning: unused variable: `jump`
+   --> crates/sbf-core/src/pose.rs:169:48
+    |
+169 |     let crouch=0.45*(t*1.2).sin().max(0.0);let jump=0.35*(t*1.8).sin().max(0.0);
+    |                                                ^^^^ help: if this is intentional, prefix it with an underscore: `_jump`
+
+warning: `sbf-core` (lib) generated 4 warnings (run `cargo fix --lib -p sbf-core` to apply 4 suggestions)
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+error[E0609]: no field `step_index` on type `StepRecord`
+   --> crates/sbf-core/tests/core.rs:123:34
+    |
+123 |         assert_eq!(take.steps[0].step_index,0);
+    |                                  ^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `pose`, `influencers`, `mode`, `sensitivity`, `stiffness` ... and 3 others
+
+error[E0609]: no field `step_index` on type `StepRecord`
+   --> crates/sbf-core/tests/core.rs:124:35
+    |
+124 |         assert_eq!(take.steps[34].step_index,34);
+    |                                   ^^^^^^^^^^ unknown field
+    |
+    = note: available fields are: `pose`, `influencers`, `mode`, `sensitivity`, `stiffness` ... and 3 others
+
+For more information about this error, try `rustc --explain E0609`.
+error: could not compile `sbf-core` (test "core") due to 2 previous errors

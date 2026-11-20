@@ -1,0 +1,60 @@
+Running as unit: run-p1981735-i10341975.scope; invocation ID: 8560b9f5e1774a84865c2123f0e1046d
+    Updating crates.io index
+     Locking 24 packages to latest Rust 1.98.1 compatible versions
+      Adding serde v1.0.228 (available: v1.0.229)
+      Adding serde_core v1.0.228 (available: v1.0.229)
+      Adding serde_derive v1.0.228 (available: v1.0.229)
+      Adding serde_json v1.0.145 (available: v1.0.154)
+   Compiling proc-macro2 v1.0.107
+   Compiling crossbeam-utils v0.8.23
+   Compiling crossbeam-epoch v0.9.21
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling crossbeam-deque v0.8.8
+   Compiling serde_core v1.0.228
+   Compiling crc32fast v1.5.5
+   Compiling rayon-core v1.13.0
+   Compiling cfg-if v1.0.5
+   Compiling adler2 v2.0.1
+   Compiling serde v1.0.228
+   Compiling syn v2.0.119
+   Compiling serde_json v1.0.145
+   Compiling simd-adler32 v0.3.10
+   Compiling miniz_oxide v0.9.1
+   Compiling either v1.19.0
+   Compiling memchr v2.8.3
+   Compiling ryu v1.0.23
+   Compiling itoa v1.0.19
+   Compiling rayon v1.12.0
+   Compiling flate2 v1.1.11
+   Compiling serde_derive v1.0.228
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.71s
+     Running unittests src/lib.rs (target/debug/deps/sbf_core-d6795a6ed46f2ae2)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/core.rs (target/debug/deps/core-fc0e81850fefd3e2)
+
+running 1 test
+test contract_defaults ... FAILED
+
+failures:
+
+---- contract_defaults stdout ----
+
+thread 'contract_defaults' (1982856) panicked at crates/sbf-core/tests/core.rs:6:5:
+assertion `left == right` failed
+  left: [1.0, 1.0, 1.0]
+ right: [6.0, 6.0, 6.0]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    contract_defaults
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-core --test core`

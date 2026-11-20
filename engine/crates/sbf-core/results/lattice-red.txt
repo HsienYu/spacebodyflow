@@ -1,0 +1,10 @@
+Running as unit: run-p1988822-i10436724.scope; invocation ID: c41e637ee34440f68fb83b248b13b6b0
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+error[E0432]: unresolved import `sbf_core::lattice`
+ --> crates/sbf-core/tests/core.rs:2:15
+  |
+2 | use sbf_core::lattice::{Capsule, Lattice};
+  |               ^^^^^^^ could not find `lattice` in `sbf_core`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-core` (test "core") due to 1 previous error

@@ -1,0 +1,34 @@
+Running as unit: run-p2024305-i10418842.scope; invocation ID: bd6c9852859b402588feb3e4d4c251b3
+   Compiling proc-macro2 v1.0.107
+   Compiling quote v1.0.47
+   Compiling crossbeam-utils v0.8.23
+   Compiling unicode-ident v1.0.27
+   Compiling serde_core v1.0.228
+   Compiling crossbeam-epoch v0.9.21
+   Compiling crossbeam-deque v0.8.8
+   Compiling crc32fast v1.5.5
+   Compiling serde v1.0.228
+   Compiling rayon-core v1.13.0
+   Compiling syn v2.0.119
+   Compiling cfg-if v1.0.5
+   Compiling serde_json v1.0.145
+   Compiling adler2 v2.0.1
+   Compiling simd-adler32 v0.3.10
+   Compiling miniz_oxide v0.9.1
+   Compiling ryu v1.0.23
+   Compiling itoa v1.0.19
+   Compiling memchr v2.8.3
+   Compiling serde_derive v1.0.228
+   Compiling either v1.19.0
+   Compiling rayon v1.12.0
+   Compiling flate2 v1.1.11
+   Compiling bincode v1.3.3
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `release` profile [optimized] target(s) in 6.83s
+     Running `target/release/examples/measure 0.1`
+spacing_m=0.1 dots=226981 interval_steps=60 quota=300%
+live_600_steps mean_ms=1.352 p95_ms=1.917
+record_10_min_elapsed_s=47.223
+take_steps=36000 keyframes=601 last_keyframe_dots=13357
+take_file_bytes=156215414 take_file_mib=148.979 save_elapsed_s=1.492
+seek_step=26330 seek_ms=76.097 influencers=15
