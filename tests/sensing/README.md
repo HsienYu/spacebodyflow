@@ -1,0 +1,3 @@
+# Sensing tests
+
+Run `python -m pytest tests/sensing -q` with the exact versions in `sensing/requirements.txt`. The synthetic suites cover camera selection, marks and pose calibration, stereo DLT, pair timing, one-camera confidence, stream validation, UDP delivery, and the room-space end-to-end path. Fixtures are generated mathematically in the test files; no camera frames or personal data are stored. The required calibration, pairing, triangulation and stream cases map to `docs/specs/s1-two-camera-sensing.md`. The Mac camera path is checked with `tests/manual/two-camera.md`; its measured budgets are not covered by synthetic tests.
