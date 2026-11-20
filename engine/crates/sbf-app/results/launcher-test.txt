@@ -1,1 +1,2 @@
 launcher: no-camera, camera pair, and missing value passed
+launcher: 30-second preparation passed

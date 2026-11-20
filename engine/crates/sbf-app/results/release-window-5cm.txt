@@ -1,0 +1,10 @@
+Command: timeout 8s env -u DISPLAY WAYLAND_DISPLAY=wayland-1 systemd-run --user --scope -p CPUQuota=300% engine/target/release/sbf-app --spacing 0.05
+Running as unit: run-p2248523-i10643543.scope; invocation ID: 04bf41f2cb87430886b117397c277832
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+fps=52.1 sim_ms=10.16 render_ms=7.52 sim_ratio=1.00 dots=1771561 packets_per_s=0.0
+fps=55.6 sim_ms=6.59 render_ms=7.69 sim_ratio=0.99 dots=1771561 packets_per_s=0.0
+fps=55.7 sim_ms=5.12 render_ms=8.44 sim_ratio=0.99 dots=1771561 packets_per_s=0.0
+fps=55.5 sim_ms=5.47 render_ms=7.55 sim_ratio=1.01 dots=1771561 packets_per_s=0.0
+fps=55.8 sim_ms=5.19 render_ms=7.58 sim_ratio=1.00 dots=1771561 packets_per_s=0.0
+fps=55.6 sim_ms=10.26 render_ms=7.71 sim_ratio=1.01 dots=1771561 packets_per_s=0.0
+fps=55.5 sim_ms=5.10 render_ms=7.60 sim_ratio=0.99 dots=1771561 packets_per_s=0.0

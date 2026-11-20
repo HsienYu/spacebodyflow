@@ -87,3 +87,16 @@ fn settings_roundtrip_and_corruption_message() {
     assert_eq!(restored, Settings::default());
     assert!(message.unwrap().contains("defaults"));
 }
+
+#[test]
+fn step_budget_caps_catch_up_and_drops_excess() {
+    let b = sbf_app::step_budget(0.0, 0.1);
+    assert_eq!(b.steps, 2);
+    assert!(b.dropped_time);
+    assert!(b.remaining_seconds < sbf_core::settings::FIXED_DT);
+    let b = sbf_app::step_budget(0.0, 0.008);
+    assert_eq!(b.steps, 0);
+    assert!(!b.dropped_time);
+    let b = sbf_app::step_budget(b.remaining_seconds, 0.009);
+    assert_eq!(b.steps, 1);
+}

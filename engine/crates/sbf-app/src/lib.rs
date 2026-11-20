@@ -272,3 +272,27 @@ impl Shuttle {
         (at as i64).saturating_add(steps).clamp(0, len as i64) as usize
     }
 }
+
+/// Limit simulation catch-up so UI work still receives a frame when a step is slow.
+#[derive(Clone, Copy, Debug)]
+pub struct StepBudget {
+    pub steps: u32,
+    pub remaining_seconds: f32,
+    pub dropped_time: bool,
+}
+pub fn step_budget(accumulated_seconds: f32, elapsed_seconds: f32) -> StepBudget {
+    use sbf_core::settings::FIXED_DT;
+    let due = (accumulated_seconds.max(0.0) + elapsed_seconds.max(0.0)).min(1.0);
+    let available = (due / FIXED_DT).floor() as u32;
+    let steps = available.min(2);
+    let remaining_seconds = if available > 2 {
+        due % FIXED_DT
+    } else {
+        due - steps as f32 * FIXED_DT
+    };
+    StepBudget {
+        steps,
+        remaining_seconds,
+        dropped_time: available > 2,
+    }
+}

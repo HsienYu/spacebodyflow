@@ -1,6 +1,6 @@
-Running as unit: run-p2196490-i10594367.scope; invocation ID: a9bdb23a006d42758afeba515d496275
+Running as unit: run-p2249249-i10663175.scope; invocation ID: 7149048b2c1b483b983d59ebb2e332f9
    Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e2-app/engine/crates/sbf-app)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.67s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.74s
      Running unittests src/lib.rs (engine/target/debug/deps/sbf_app-a2398a111ba13a72)
 
 running 0 tests
@@ -16,15 +16,16 @@ test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; fini
 
      Running tests/app_logic.rs (engine/target/debug/deps/app_logic-89bd2dad77d1ac44)
 
-running 6 tests
+running 7 tests
 test settings_roundtrip_and_corruption_message ... ok
 test playback_open_failure_stays_live ... ok
+test step_budget_caps_catch_up_and_drops_excess ... ok
 test transport_sequences_and_edges ... ok
 test export_names_options_and_errors ... ok
 test volume_and_camera_guards ... ok
 test snapshots_match_live_and_playback_without_dancer ... ok
 
-test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
 
      Running unittests src/lib.rs (engine/target/debug/deps/sbf_core-9755b778353bc809)
 
@@ -44,7 +45,7 @@ test free_align_locked_camera_and_synthetic ... ok
 test udp_receiver_keeps_latest_and_counts_rejections ... ok
 test lattice_geometry_modes_and_parallel_identity ... ok
 
-test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.47s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
 
      Running unittests src/lib.rs (engine/target/debug/deps/sbf_export-5b3de62870d05c7d)
 
@@ -66,7 +67,7 @@ test validation_and_empty_selection ... ok
 test surface_sphere_volume_is_reasonable ... ok
 test large_snapshot_streams_without_unbounded_geometry ... ok
 
-test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.13s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.31s
 
    Doc-tests sbf_app
 

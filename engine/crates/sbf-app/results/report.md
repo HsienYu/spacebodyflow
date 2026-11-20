@@ -1,26 +1,65 @@
-# E2 worker report
+# E2 worker report and follow-up
 
-Workflow: production logic with red-first tests; window and rendering with studio Vulkan screenshots. The initial red test run failed at compilation because the `sbf_app` library did not exist; it was not a behavioral assertion failure. There was no test runner summary line for this run. The complete failure is:
+The app window, state and export logic, Mac launcher, bounded simulation catch-up, tests, and screenshot mode are in this branch. Production logic uses Rust integration tests; GPU rendering is checked with studio Vulkan screenshots. Mac Metal and live-camera behavior remain for the coordinator and user.
+
+## Tests
+
+The original E2 red run was a compile failure (`red-test.txt`): `error[E0432]: unresolved import sbf_app`; the test runner produced no summary line. The follow-up red run (`followup-red.txt`) also failed before a runner summary, with the full errors below:
 
 ```text
-error[E0432]: unresolved import `sbf_app`
- --> crates/sbf-app/tests/app_logic.rs:1:5
-  |
-1 | use sbf_app::{AppState, Format, ExportOptions, snapshot_from_lattice, default_export_path, export_to_path, load_settings, save_settin...
-  |     ^^^^^^^ use of unresolved module or unlinked crate `sbf_app`
-  |
-  = help: if you wanted to use a crate named `sbf_app`, use `cargo add sbf_app` to add it to your `Cargo.toml`
+error[E0425]: cannot find function `step_budget` in crate `sbf_app`
+  --> crates/sbf-app/tests/app_logic.rs:93:22
+   |
+93 |     let b = sbf_app::step_budget(0.0, 0.1);
+   |                      ^^^^^^^^^^^ not found in `sbf_app`
 
-For more information about this error, try `rustc --explain E0432`.
-error: could not compile `sbf-app` (test "app_logic") due to 1 previous error; 1 warning emitted
+error[E0425]: cannot find function `step_budget` in crate `sbf_app`
+  --> crates/sbf-app/tests/app_logic.rs:97:22
+   |
+97 |     let b = sbf_app::step_budget(0.0, 0.008);
+   |                      ^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `step_budget` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:100:22
+    |
+100 |     let b = sbf_app::step_budget(b.remaining_seconds, 0.009);
+    |                      ^^^^^^^^^^^ not found in `sbf_app`
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `sbf-app` (test "app_logic") due to 3 previous errors
 ```
 
-The warning was unused imports in the test and was removed. See `red-test.txt` for the complete output. The final workspace run is in `cargo-test.txt` and passed 6 app integration tests, 8 core tests, and 10 export tests (plus 1 app renderer unit test).
+The final `cargo test --workspace` full output is in `cargo-test.txt`. Its nonempty suite summary lines are:
 
-The screenshot run is in `screenshot-run.txt`. It produced `Volume.png`, `Dancer Free.png`, `Dancer Locked.png`, `Input.png`, `Simulation.png`, `Record.png`, `playback-middle.png`, and `export-result.png` under `screenshots/`; total PNG size is below 5 MB. Each image shows a scripted summary panel over the synthetic lattice. The playback image uses a take sought to its middle. The export image follows a real PLY export. These scripted panels are not the actual interactive control tree, which is a deviation from the requested verification. The Free and Locked screenshots differ in label but do not change core placement, another deviation.
+```text
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.56s
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 25.31s
+```
 
-On studio Vulkan, an interactive 10 cm run with a real Wayland surface logged 28.0, 29.9 and 28.7 fps after startup (log: `window-10cm.txt`). A separate 5 cm run logged 1.5 fps after startup, with roughly 0.6 s simulation time per frame (log: `window-5cm.txt`). Both runs used a 300% CPU quota. The >=55 fps M3 Max target remains unverified. Synthetic 20 cm screenshot preparation averaged 1.76 ms per simulation step on studio in the final run. An Xvfb Vulkan window failed to find a compatible presentation adapter; switching to the real Wayland compositor allowed the app to run. Camera input was not tested.
+The other six targets reported `0 passed; 0 failed` (see the full output file). `bash -n engine/run-app-mac.sh` passed. `bash engine/crates/sbf-app/tests/launcher.sh` passed no-camera, paired-camera, missing-value, and a 30-second preparation delay (`launcher-test.txt`). The delay test failed under the prior launcher (`launcher-red.txt`): it printed `Sensing did not start within 20 seconds` before the camera opened. The launcher now waits up to 10 minutes for `Opened:`, printing a preparation line every 10 seconds, and then waits 20 seconds for `fps_a=` on stderr. This uses the coordinator-approved start signal because sensing has no explicit streaming line.
 
-`bash -n engine/run-app-mac.sh` passed. `bash engine/crates/sbf-app/tests/launcher.sh` passed no-camera, paired-camera and missing-value scenarios with stubs. The launcher uses the first `fps_a=` stderr line as the start signal with the coordinator's approval because sensing currently has no explicit start line. The Mac launcher and Metal screenshot mode were not run on the Mac from this worktree.
+## Studio release performance
 
-Other deviations: launcher tests were added after implementation; screenshot panels are scripted summaries; no floor-click initial-position input or file dialog (path field and in-session recent list are present). The interactive 10 cm studio fps is below the target stated for the M3 Max, which has not been measured yet. The 5 cm studio rate is poor and should be investigated before relying on 5 cm live use. No claims are made about live camera operation.
+The exact commands are at the top of `release-window-10cm.txt` and `release-window-5cm.txt`. Both used `timeout 8s env -u DISPLAY WAYLAND_DISPLAY=wayland-1 systemd-run --user --scope -p CPUQuota=300% engine/target/release/sbf-app --spacing <metres>` after `CARGO_BUILD_JOBS=4 systemd-run --user --scope -p CPUQuota=300% cargo build --release --manifest-path engine/Cargo.toml -p sbf-app`.
+
+- Studio AMD Radeon 8060S Vulkan, 10 cm: 59.4–59.9 fps across seven one-second reports; simulation ratio 0.99–1.01.
+- Studio AMD Radeon 8060S Vulkan, 5 cm: 52.1 fps during startup, then 55.5–55.8 fps; simulation ratio 0.99–1.01.
+
+Earlier debug-build measurements of roughly 29 fps and 1.5 fps were not representative of the release binary. The Mac M3 Max target remains to be measured on the Mac. The catch-up policy permits two steps per frame and drops excess elapsed time; the UI displays the achieved simulation-time ratio and warns when behind real time. Takes recorded while behind real time play faster than the real performance because take time is step count / 60.
+
+## Screenshots
+
+`--screenshot` uses the actual `App::panels` UI code, a synthetic room-space pose, a recorded take sought to its midpoint, and a real PLY export. The four PNGs in `results/screenshots/` total less than 5 MB:
+
+- `live-free.png`: all Live sections expanded, Free placement, dancer at approximately (4.1, 1.0, 3.7) m.
+- `live-locked.png`: all Live sections expanded, Locked placement, dancer at (3.0, 1.0, 3.0) m.
+- `playback-middle.png`: Timeline open at 1.00 s in a 2.00 s take; recorded dancer and lattice shown.
+- `export-result.png`: Export controls open after a real PLY export, with 29,791 dots, 29,791 vertices, 0 triangles and 834,349 bytes shown; dancer hidden in the view.
+
+The screenshot run's output is `screenshot-run.txt`. Visual inspection confirmed the actual controls and distinct Free and Locked dancer positions. Screenshot mode uses 20 cm spacing to keep the PNGs small; interactive release performance was measured separately at 10 cm and 5 cm.
+
+## Deviations and remaining verification
+
+The first original E2 red run was a compile error, not a behavioral assertion failure. The launcher tests were written after its first implementation, while the 30-second preparation case and step-budget test were red first. Floor clicking and a file dialog are absent; numeric initial position and a take path field with recent-takes list satisfy the alternate paths in the spec. Mac launcher execution, Metal rendering, and camera use were not verified from studio.

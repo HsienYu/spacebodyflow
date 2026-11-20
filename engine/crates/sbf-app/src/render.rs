@@ -455,7 +455,11 @@ impl Renderer {
         marker: [f32; 2],
         camera: Camera,
         style: DotStyle,
-        panel: &str,
+        egui: Option<(
+            &mut egui_wgpu::Renderer,
+            &[egui::ClippedPrimitive],
+            &egui_wgpu::ScreenDescriptor,
+        )>,
     ) -> Result<f64, String> {
         let tex = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("screenshot"),
@@ -472,78 +476,7 @@ impl Renderer {
             view_formats: &[],
         });
         let view = tex.create_view(&Default::default());
-        let ctx = egui::Context::default();
-        let mut output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(self.width as f32, self.height as f32),
-                )),
-                ..Default::default()
-            },
-            |ui| {
-                egui::Frame::window(ui.style()).show(ui, |ui| {
-                    ui.heading("SpaceBodyFlow");
-                    ui.label(panel);
-                    if panel.contains("Volume") {
-                        ui.label(format!(
-                            "W {:.1} m | H {:.1} m | D {:.1} m",
-                            volume[0], volume[1], volume[2]
-                        ));
-                        ui.label(format!("{} dots | spacing 0.20 m", dots.len()));
-                    }
-                    if panel.contains("Dancer") {
-                        ui.label(format!(
-                            "Initial X {:.1} m | Z {:.1} m",
-                            marker[0], marker[1]
-                        ));
-                        ui.label(format!("{} bones", caps.len()));
-                    }
-                    if panel.contains("Input") {
-                        ui.label("Synthetic dancer enabled");
-                        ui.label("Listen 127.0.0.1:9600");
-                    }
-                    if panel.contains("Simulation") {
-                        ui.label("Bounce | sensitivity 18 | restitution 0.65");
-                    }
-                    if panel.contains("Record") {
-                        ui.label("Recording synthetic take");
-                    }
-                    if panel.contains("Playback") {
-                        ui.label("Middle of recorded take | paused");
-                    }
-                    if panel.contains("Export") {
-                        ui.label("PLY export completed");
-                        ui.label(format!("{} dots exported", dots.len()));
-                    }
-                });
-            },
-        );
-        let jobs = ctx.tessellate(output.shapes, 1.0);
-        let mut ui = egui_wgpu::Renderer::new(&self.device, FORMAT, Default::default());
-        for (id, deltas) in &output.textures_delta.set {
-            for delta in deltas {
-                ui.update_texture(&self.device, &self.queue, *id, delta);
-            }
-        }
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.width, self.height],
-            pixels_per_point: 1.0,
-        };
-        let ms = self.draw(
-            &view,
-            dots,
-            caps,
-            volume,
-            marker,
-            camera,
-            style,
-            Some((&mut ui, &jobs, &screen)),
-        );
-        for id in &output.textures_delta.free {
-            ui.free_texture(id);
-        }
-        output.textures_delta.clear();
+        let ms = self.draw(&view, dots, caps, volume, marker, camera, style, egui);
         let padded = ((self.width * 4 + 255) / 256) * 256;
         let bytes = (padded * self.height) as u64;
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {

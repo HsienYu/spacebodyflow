@@ -1,0 +1,22 @@
+Running as unit: run-p2217389-i10521864.scope; invocation ID: 2d498b33c55e47568662694cc393a3ca
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e2-app/engine/crates/sbf-app)
+error[E0425]: cannot find function `step_budget` in crate `sbf_app`
+  --> crates/sbf-app/tests/app_logic.rs:93:22
+   |
+93 |     let b = sbf_app::step_budget(0.0, 0.1);
+   |                      ^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `step_budget` in crate `sbf_app`
+  --> crates/sbf-app/tests/app_logic.rs:97:22
+   |
+97 |     let b = sbf_app::step_budget(0.0, 0.008);
+   |                      ^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `step_budget` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:100:22
+    |
+100 |     let b = sbf_app::step_budget(b.remaining_seconds, 0.009);
+    |                      ^^^^^^^^^^^ not found in `sbf_app`
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `sbf-app` (test "app_logic") due to 3 previous errors
