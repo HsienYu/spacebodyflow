@@ -18,7 +18,7 @@ Use REC to start a take and STOP to save it. In Playback, PLAY/PAUSE toggles, ST
 
 ## Test and verification
 
-Run `cargo test --workspace` from `engine/` and `bash crates/sbf-app/tests/launcher.sh`. Run `target/debug/sbf-app --screenshot crates/sbf-app/results/screenshots-e3` for five E3 screenshots, or `target/debug/sbf-app --screenshot-e4 crates/sbf-app/results/screenshots-e4` for four E4 screenshots: half-clicked calibration, solved calibration, Set center countdown, and stored centre. These use 20 cm spacing to keep output small; interactive performance is measured separately at 10 cm in release mode. The Rust tests use synthetic core data and stub scripts, without cameras. Mac Metal rendering, live camera previews, calibration accuracy, and physical trackpad use require on-device verification using `tests/sensing/e4-manual.md`.
+Run `cargo test --workspace` from `engine/` and `bash crates/sbf-app/tests/launcher.sh`. Run `target/debug/sbf-app --screenshot crates/sbf-app/results/screenshots-e3` for five E3 screenshots, or `target/debug/sbf-app --screenshot-e4 crates/sbf-app/results/screenshots-e4` for four E4 screenshots: half-clicked calibration, solved calibration, Set center countdown, and stored centre. These use 20 cm spacing to keep output small; interactive performance is measured separately at 10 cm in release mode. The Rust tests use synthetic core data and stub scripts, without cameras. Mac Metal rendering, live camera previews, calibration accuracy, and physical trackpad use require on-device verification using `tests/manual/calibration-ui.md`.
 
 ## Timing
 
