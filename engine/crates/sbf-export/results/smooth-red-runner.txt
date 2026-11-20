@@ -1,0 +1,23 @@
+Running as unit: run-p2069734-i10478594.scope; invocation ID: 86e3ddb6711144b5a112dd8017c6c5ea
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.52s
+     Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
+
+running 1 test
+test smooth_default_sphere_has_analytic_volume_and_boundary_closure ... FAILED
+
+failures:
+
+---- smooth_default_sphere_has_analytic_volume_and_boundary_closure stdout ----
+
+thread 'smooth_default_sphere_has_analytic_volume_and_boundary_closure' (2069937) panicked at crates/sbf-export/tests/exports.rs:314:5:
+smooth sphere radial error 10.427938155584627 mm
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    smooth_default_sphere_has_analytic_volume_and_boundary_closure
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.32s
+
+error: test failed, to rerun pass `-p sbf-export --test exports`

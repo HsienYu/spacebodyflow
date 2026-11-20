@@ -1,0 +1,9 @@
+Running as unit: run-p2115928-i10440524.scope; invocation ID: 4803160f1a7648a4ada6a3d73641c0ec
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.21s
+     Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
+
+running 1 test
+test blocky_style_remains_available_and_cell_size_is_reported ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 1.08s

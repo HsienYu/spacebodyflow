@@ -1,0 +1,7 @@
+tool: Python 3 stdlib struct independent binary STL parse
+file_bytes: 1742484
+triangles: 34848
+edges_not_shared_by_two: 0
+degenerate_triangles: 0
+normals_opposed_to_winding: 0
+signed_volume_mm3: 304914741.57

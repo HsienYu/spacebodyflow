@@ -1,0 +1,54 @@
+Running as unit: run-p1992526-i10372722.scope; invocation ID: 5f865808d16243cc99a0513188e09028
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-x1-export/engine/crates/sbf-export)
+warning: unused import: `std::io::Cursor`
+ --> crates/sbf-export/tests/exports.rs:3:5
+  |
+3 | use std::io::Cursor;
+  |     ^^^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: `sbf-export` (test "exports") generated 1 warning (run `cargo fix --test "exports" -p sbf-export` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.52s
+     Running tests/exports.rs (target/debug/deps/exports-7519aa0e24787c64)
+
+running 8 tests
+test no_surface_for_too_small_effective_radius ... ok
+test ply_binary_round_trip ... ok
+test glb_header_chunks_and_accessors ... FAILED
+test stl_cubes_are_mm_and_twelve_triangles_each ... FAILED
+test surface_single_dot_radius_and_boundary ... ok
+test validation_and_empty_selection ... ok
+test surface_sphere_volume_is_reasonable ... FAILED
+test large_snapshot_streams_without_unbounded_geometry ... ok
+
+failures:
+
+---- glb_header_chunks_and_accessors stdout ----
+
+thread 'glb_header_chunks_and_accessors' (1992794) panicked at crates/sbf-export/tests/exports.rs:73:5:
+assertion `left == right` failed
+  left: Array [Number(0), Number(0), Number(0)]
+ right: Array [Number(0.0), Number(0.0), Number(0.0)]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- stl_cubes_are_mm_and_twelve_triangles_each stdout ----
+
+thread 'stl_cubes_are_mm_and_twelve_triangles_each' (1992798) panicked at crates/sbf-export/tests/exports.rs:97:5:
+assertion failed: tris.iter().flatten().flat_map(|p|
+            p.iter()).any(|v| (*v - 1200.0).abs() < 0.001)
+
+---- surface_sphere_volume_is_reasonable stdout ----
+
+thread 'surface_sphere_volume_is_reasonable' (1992800) panicked at crates/sbf-export/tests/exports.rs:118:5:
+non-manifold edges: 16
+
+
+failures:
+    glb_header_chunks_and_accessors
+    stl_cubes_are_mm_and_twelve_triangles_each
+    surface_sphere_volume_is_reasonable
+
+test result: FAILED. 5 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 23.60s
+
+error: test failed, to rerun pass `-p sbf-export --test exports`
