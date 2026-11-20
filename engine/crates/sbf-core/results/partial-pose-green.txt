@@ -1,0 +1,10 @@
+Running as unit: run-p2056293-i10489990.scope; invocation ID: 701d1316699b4664ac89e7badd03c3f0
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.76s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 1 test
+test pose_rejects_hostile_packets_and_tracks_velocity ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+

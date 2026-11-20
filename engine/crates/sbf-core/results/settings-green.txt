@@ -1,0 +1,11 @@
+Running as unit: run-p1987529-i10417439.scope; invocation ID: dac02cda76dc421f8bfd37708651c2a6
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests/core.rs (target/debug/deps/core-fc0e81850fefd3e2)
+
+running 2 tests
+test contract_defaults ... ok
+test settings_validation_and_json ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

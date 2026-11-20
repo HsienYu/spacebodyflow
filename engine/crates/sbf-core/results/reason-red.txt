@@ -1,0 +1,25 @@
+Running as unit: run-p2087351-i10467296.scope; invocation ID: 3be53365819d4bec9bd701cb0bd43930
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 1 test
+test pose_rejects_hostile_packets_and_tracks_velocity ... FAILED
+
+failures:
+
+---- pose_rejects_hostile_packets_and_tracks_velocity stdout ----
+
+thread 'pose_rejects_hostile_packets_and_tracks_velocity' (2087564) panicked at crates/sbf-core/tests/core.rs:170:5:
+assertion `left == right` failed
+  left: Err(NonFinite)
+ right: Err(Malformed)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    pose_rejects_hostile_packets_and_tracks_velocity
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-core --test core`

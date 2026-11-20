@@ -1,0 +1,49 @@
+Running as unit: run-p2009279-i10362018.scope; invocation ID: 964c827282ee4496b7c3b41ef6156e62
+    Updating crates.io index
+     Locking 1 package to latest Rust 1.98.1 compatible version
+      Adding bincode v1.3.3 (available: v3.0.0)
+ Downloading crates ...
+  Downloaded bincode v1.3.3
+   Compiling bincode v1.3.3
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+warning: unused variable: `sn`
+   --> crates/sbf-core/src/pose.rs:168:39
+    |
+168 |     let turn=0.65*(t*0.55).sin();let (sn,cs)=turn.sin_cos();
+    |                                       ^^ help: if this is intentional, prefix it with an underscore: `_sn`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `cs`
+   --> crates/sbf-core/src/pose.rs:168:42
+    |
+168 |     let turn=0.65*(t*0.55).sin();let (sn,cs)=turn.sin_cos();
+    |                                          ^^ help: if this is intentional, prefix it with an underscore: `_cs`
+
+warning: unused variable: `crouch`
+   --> crates/sbf-core/src/pose.rs:169:9
+    |
+169 |     let crouch=0.45*(t*1.2).sin().max(0.0);let jump=0.35*(t*1.8).sin().max(0.0);
+    |         ^^^^^^ help: if this is intentional, prefix it with an underscore: `_crouch`
+
+warning: unused variable: `jump`
+   --> crates/sbf-core/src/pose.rs:169:48
+    |
+169 |     let crouch=0.45*(t*1.2).sin().max(0.0);let jump=0.35*(t*1.8).sin().max(0.0);
+    |                                                ^^^^ help: if this is intentional, prefix it with an underscore: `_jump`
+
+warning: `sbf-core` (lib) generated 4 warnings (run `cargo fix --lib -p sbf-core` to apply 4 suggestions)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.28s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 7 tests
+test contract_defaults ... ok
+test free_align_locked_camera_and_synthetic ... ok
+test pose_rejects_hostile_packets_and_tracks_velocity ... ok
+test recording_refuses_grid_change_and_take_rejects_corruption ... ok
+test settings_validation_and_json ... ok
+test record_seek_and_timeline_are_exact_in_both_modes ... ok
+test lattice_geometry_modes_and_parallel_identity ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+

@@ -1,0 +1,24 @@
+Running as unit: run-p1990026-i10312909.scope; invocation ID: bb1485461e4d4273a9874fbfc044c1dc
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+warning: method `restore` is never used
+  --> crates/sbf-core/src/lattice.rs:33:19
+   |
+19 | impl Lattice {
+   | ------------ method in this implementation
+...
+33 |     pub(crate) fn restore(&mut self, index: usize, pos: [f32;3], vel: [f32;3]) {
+   |                   ^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `sbf-core` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running tests/core.rs (target/debug/deps/core-fc0e81850fefd3e2)
+
+running 3 tests
+test contract_defaults ... ok
+test settings_validation_and_json ... ok
+test lattice_geometry_modes_and_parallel_identity ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+

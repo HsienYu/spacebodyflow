@@ -1,0 +1,10 @@
+Running as unit: run-p2041031-i10458342.scope; invocation ID: 126e4ccf828a4a13bf27d5287d7d49cd
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+    Finished `release` profile [optimized] target(s) in 1.60s
+     Running `target/release/examples/measure 0.05`
+spacing_m=0.05 dots=1771561 interval_steps=60 quota=300%
+live_600_steps mean_ms=8.046 p95_ms=10.306
+record_10_min_elapsed_s=266.377
+take_steps=36000 keyframes=601 last_keyframe_dots=106216
+take_file_bytes=1136336228 take_file_mib=1083.695 save_elapsed_s=10.738
+seek_step=26330 seek_ms=320.646 influencers=15

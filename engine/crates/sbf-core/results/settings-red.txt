@@ -1,0 +1,58 @@
+Running as unit: run-p1984650-i10308565.scope; invocation ID: fbd30876b6104311bdb3a48368c8e48b
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e1-core/engine/crates/sbf-core)
+error[E0599]: no method named `validate` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:16:18
+   |
+16 |     assert_eq!(s.validate().unwrap(), 61usize.pow(3));
+   |                  ^^^^^^^^ method not found in `Settings`
+
+error[E0599]: no associated function or constant named `from_json` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:17:26
+   |
+17 |     assert_eq!(Settings::from_json(&s.to_json().unwrap()).unwrap(), s);
+   |                          ^^^^^^^^^ associated function or constant not found in `Settings`
+
+error[E0599]: no method named `to_json` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:17:39
+   |
+17 |     assert_eq!(Settings::from_json(&s.to_json().unwrap()).unwrap(), s);
+   |                                       ^^^^^^^ method not found in `Settings`
+
+error[E0599]: no method named `validate` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:20:19
+   |
+20 |         assert!(x.validate().is_err());
+   |                   ^^^^^^^^ method not found in `Settings`
+
+error[E0599]: no method named `validate` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:22:19
+   |
+22 |         assert!(x.validate().is_err());
+   |                   ^^^^^^^^ method not found in `Settings`
+
+error[E0599]: no method named `validate` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:25:15
+   |
+25 |     assert!(x.validate().is_err());
+   |               ^^^^^^^^ method not found in `Settings`
+
+error[E0599]: no method named `validate` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:27:18
+   |
+27 |     assert_eq!(x.validate().unwrap(), 121usize.pow(3));
+   |                  ^^^^^^^^ method not found in `Settings`
+
+error[E0599]: no method named `validate` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:29:15
+   |
+29 |     assert!(x.validate().unwrap_err().contains("cap"));
+   |               ^^^^^^^^ method not found in `Settings`
+
+error[E0599]: no associated function or constant named `from_json` found for struct `Settings` in the current scope
+  --> crates/sbf-core/tests/core.rs:30:23
+   |
+30 |     assert!(Settings::from_json(r#"{"version":2}"#).is_err());
+   |                       ^^^^^^^^^ associated function or constant not found in `Settings`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sbf-core` (test "core") due to 9 previous errors
