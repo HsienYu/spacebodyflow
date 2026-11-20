@@ -1,0 +1,23 @@
+Running as unit: run-p2493590-i10908590.scope; invocation ID: 7e4e650491f14f559a6cbc1e1b2a9124
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 1 test
+test drop_waits_for_forced_cleanup_of_term_ignoring_child ... FAILED
+
+failures:
+
+---- drop_waits_for_forced_cleanup_of_term_ignoring_child stdout ----
+
+thread 'drop_waits_for_forced_cleanup_of_term_ignoring_child' (2493678) panicked at crates/sbf-app/tests/sensing_e3.rs:166:5:
+assertion failed: !process_running(parent)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    drop_waits_for_forced_cleanup_of_term_ignoring_child
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 6 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

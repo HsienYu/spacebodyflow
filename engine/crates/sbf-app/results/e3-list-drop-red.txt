@@ -1,0 +1,23 @@
+Running as unit: run-p2500595-i10825090.scope; invocation ID: 6a0644fd64884daf81cbe10aa8732f36
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.25s
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 1 test
+test drop_terminates_slow_camera_listing ... FAILED
+
+failures:
+
+---- drop_terminates_slow_camera_listing stdout ----
+
+thread 'drop_terminates_slow_camera_listing' (2500674) panicked at crates/sbf-app/tests/sensing_e3.rs:180:5:
+assertion failed: !process_running(parent)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    drop_terminates_slow_camera_listing
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

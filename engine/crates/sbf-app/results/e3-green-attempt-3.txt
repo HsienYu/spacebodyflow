@@ -1,0 +1,59 @@
+Running as unit: run-p2410596-i10739494.scope; invocation ID: d99692767e5147828ebaf55a6d769a65
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+warning: field `take_path` is never read
+   --> crates/sbf-app/src/main.rs:339:5
+    |
+315 | struct App {
+    |        --- field in this struct
+...
+339 |     take_path: String,
+    |     ^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused return value of `Ui::button` that must be used
+   --> crates/sbf-app/src/main.rs:133:103
+    |
+133 |                 ui.horizontal(|ui| { for label in ["+", "-", "Front", "Top", "Side", "Perspective"] { ui.button(label); } });
+    |                                                                                                       ^^^^^^^^^^^^^^^^
+    |
+    = note: You should check if the user clicked this with `if ui.button(…).clicked() { … }
+    = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+    |
+133 |                 ui.horizontal(|ui| { for label in ["+", "-", "Front", "Top", "Side", "Perspective"] { let _ = ui.button(label); } });
+    |                                                                                                       +++++++
+
+warning: `sbf-app` (bin "sbf-app") generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.98s
+     Running tests/navigation_e3.rs (target/debug/deps/navigation_e3-d63eee7ffbf234ae)
+
+running 2 tests
+test navigation_gestures_and_clamps ... ok
+test pixel_scroll_orbits_and_shift_scroll_pans ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 3 tests
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... FAILED
+
+failures:
+
+---- slow_prepare_then_live_and_shell_metacharacters_remain_one_argument stdout ----
+
+thread 'slow_prepare_then_live_and_shell_metacharacters_remain_one_argument' (2410947) panicked at crates/sbf-app/tests/sensing_e3.rs:20:5:
+expected Live, got Error: Sensing exited exit status: 0; Opened: A
+fps_a=29
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    slow_prepare_then_live_and_shell_metacharacters_remain_one_argument
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.06s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

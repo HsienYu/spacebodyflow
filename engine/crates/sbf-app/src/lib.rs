@@ -11,6 +11,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod sensing;
+
 pub struct AppState {
     pub engine: Engine,
     pub timeline: Option<Timeline>,
@@ -52,6 +54,9 @@ impl AppState {
         Ok(())
     }
     pub fn open_take_bytes(&mut self, bytes: &[u8]) -> Result<(), String> {
+        if self.recording {
+            return Err("Stop recording before opening a take".into());
+        }
         let take = Take::load(Cursor::new(bytes))?;
         let timeline = Timeline::new(take)?;
         self.timeline = Some(timeline);
@@ -62,6 +67,217 @@ impl AppState {
             snapshot_from_lattice(t.lattice(), &t.take().settings)
         } else {
             snapshot_from_lattice(self.engine.lattice(), self.engine.settings())
+        }
+    }
+    pub fn transport_enabled(&self, action: TransportAction) -> bool {
+        match action {
+            TransportAction::Record => self.timeline.is_none() && !self.recording,
+            TransportAction::RecordToggle => self.timeline.is_none(),
+            TransportAction::Stop => self.recording || self.timeline.is_some(),
+            _ => self.timeline.is_some(),
+        }
+    }
+    pub fn transport(&mut self, action: TransportAction) -> Result<Option<Take>, String> {
+        if !self.transport_enabled(action) {
+            return Ok(None);
+        }
+        match action {
+            TransportAction::Record | TransportAction::RecordToggle => {
+                if self.recording {
+                    self.recording = false;
+                    return self.engine.stop_recording().map(Some);
+                }
+                self.engine.start_recording()?;
+                self.recording = true;
+            }
+            TransportAction::Stop if self.recording => {
+                self.recording = false;
+                return self.engine.stop_recording().map(Some);
+            }
+            TransportAction::Stop | TransportAction::Start => {
+                let t = self.timeline.as_mut().unwrap();
+                t.pause();
+                t.seek_step(0)?;
+            }
+            TransportAction::End => {
+                let t = self.timeline.as_mut().unwrap();
+                t.pause();
+                t.seek_step(t.take().steps.len())?;
+            }
+            TransportAction::StepBack => self.timeline.as_mut().unwrap().jog(-1)?,
+            TransportAction::StepForward => self.timeline.as_mut().unwrap().jog(1)?,
+            TransportAction::PlayPause => {
+                let t = self.timeline.as_mut().unwrap();
+                if t.is_playing() { t.pause() } else { t.play() }
+            }
+        }
+        Ok(None)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportAction {
+    Record,
+    RecordToggle,
+    Stop,
+    PlayPause,
+    Start,
+    End,
+    StepBack,
+    StepForward,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransportKey {
+    Space,
+    R,
+}
+pub fn key_action(key: TransportKey, text_focused: bool) -> Option<TransportAction> {
+    if text_focused {
+        return None;
+    }
+    Some(match key {
+        TransportKey::Space => TransportAction::PlayPause,
+        TransportKey::R => TransportAction::RecordToggle,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CameraEntry {
+    pub name: String,
+    pub id: String,
+}
+pub fn parse_camera_list(output: &str) -> (Vec<CameraEntry>, usize) {
+    let mut skipped = 0;
+    let mut entries = Vec::new();
+    for line in output.lines() {
+        let Some((name, id)) = line.rsplit_once('\t') else {
+            skipped += 1;
+            continue;
+        };
+        if name.trim().is_empty() || id.trim().is_empty() {
+            skipped += 1;
+            continue;
+        }
+        entries.push(CameraEntry {
+            name: name.into(),
+            id: id.into(),
+        });
+    }
+    (entries, skipped)
+}
+
+pub struct TakeEntry {
+    pub path: PathBuf,
+    pub label: String,
+    pub duration_seconds: Option<f64>,
+}
+pub fn take_label(name: &str, duration_seconds: Option<f64>) -> String {
+    let display = if name.len() >= 15
+        && name.as_bytes().get(8) == Some(&b'T')
+        && name.as_bytes()[..8]
+            .iter()
+            .chain(&name.as_bytes()[9..15])
+            .all(u8::is_ascii_digit)
+    {
+        format!(
+            "{}-{}-{} {}:{}:{} UTC",
+            &name[..4],
+            &name[4..6],
+            &name[6..8],
+            &name[9..11],
+            &name[11..13],
+            &name[13..15]
+        )
+    } else {
+        name.to_string()
+    };
+    if let Some(secs) = duration_seconds {
+        format!("{display} ({secs:.1} s)")
+    } else {
+        format!("{display} (unreadable)")
+    }
+}
+pub fn list_takes(dir: &Path) -> Result<Vec<TakeEntry>, String> {
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut paths: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "sbftake"))
+        .collect();
+    paths.sort_by(|a, b| b.file_name().cmp(&a.file_name()));
+    Ok(paths
+        .into_iter()
+        .map(|path| {
+            let name = path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let duration_seconds = fs::read(&path)
+                .ok()
+                .and_then(|b| Take::load(Cursor::new(b)).ok())
+                .map(|take| take.steps.len() as f64 / 60.0);
+            let label = take_label(&name, duration_seconds);
+            TakeEntry {
+                path,
+                label,
+                duration_seconds,
+            }
+        })
+        .collect())
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ViewCamera {
+    pub yaw: f32,
+    pub pitch: f32,
+    pub distance: f32,
+    pub pan: [f32; 3],
+}
+impl Default for ViewCamera {
+    fn default() -> Self {
+        Self {
+            yaw: 35.0,
+            pitch: 22.0,
+            distance: 11.5,
+            pan: [0.0; 3],
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub enum ViewGesture {
+    Orbit { dx: f32, dy: f32 },
+    Pan { dx: f32, dy: f32 },
+    Zoom(f32),
+    Pinch(f32),
+    TrackpadScroll { dx: f32, dy: f32, shift: bool },
+}
+impl ViewCamera {
+    pub fn apply(&mut self, gesture: ViewGesture) {
+        match gesture {
+            ViewGesture::Orbit { dx, dy } => {
+                self.yaw += dx * 0.25;
+                self.pitch = (self.pitch - dy * 0.25).clamp(-85.0, 85.0);
+            }
+            ViewGesture::Pan { dx, dy } => {
+                let scale = self.distance * 0.0015;
+                self.pan[0] -= dx * scale;
+                self.pan[1] += dy * scale;
+            }
+            ViewGesture::Zoom(delta) => {
+                self.distance = (self.distance * (-delta * 0.1).exp()).clamp(0.08, 40.0)
+            }
+            ViewGesture::Pinch(delta) => {
+                self.distance = (self.distance / (1.0 + delta).max(0.01)).clamp(0.08, 40.0)
+            }
+            ViewGesture::TrackpadScroll { dx, dy, shift } => self.apply(if shift {
+                ViewGesture::Pan { dx, dy }
+            } else {
+                ViewGesture::Orbit { dx, dy }
+            }),
         }
     }
 }

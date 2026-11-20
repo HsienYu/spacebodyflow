@@ -1,0 +1,35 @@
+Running as unit: run-p2406069-i10830978.scope; invocation ID: 305ea897578e4008a3dc0c965df1cfdc
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.23s
+     Running tests/navigation_e3.rs (target/debug/deps/navigation_e3-d63eee7ffbf234ae)
+
+running 2 tests
+test pixel_scroll_orbits_and_shift_scroll_pans ... ok
+test navigation_gestures_and_clamps ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 3 tests
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... FAILED
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+
+failures:
+
+---- slow_prepare_then_live_and_shell_metacharacters_remain_one_argument stdout ----
+
+thread 'slow_prepare_then_live_and_shell_metacharacters_remain_one_argument' (2406692) panicked at crates/sbf-app/tests/sensing_e3.rs:29:5:
+assertion `left == right` failed
+  left: 0
+ right: 2
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    slow_prepare_then_live_and_shell_metacharacters_remain_one_argument
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

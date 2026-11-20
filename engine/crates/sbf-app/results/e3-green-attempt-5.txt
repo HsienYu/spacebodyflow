@@ -1,0 +1,35 @@
+Running as unit: run-p2416323-i10802230.scope; invocation ID: 30fc75122b9045fb809a735cb63cac64
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.75s
+     Running tests/navigation_e3.rs (target/debug/deps/navigation_e3-d63eee7ffbf234ae)
+
+running 2 tests
+test pixel_scroll_orbits_and_shift_scroll_pans ... ok
+test navigation_gestures_and_clamps ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/sensing_e3.rs (target/debug/deps/sensing_e3-8d09f8e1bc91ac7c)
+
+running 5 tests
+test missing_marks_can_be_copied_once ... ok
+test failure_and_same_camera_guard ... ok
+test stop_and_drop_terminate_process_group ... FAILED
+test slow_prepare_then_live_and_shell_metacharacters_remain_one_argument ... ok
+test opened_without_frames_times_out ... ok
+
+failures:
+
+---- stop_and_drop_terminate_process_group stdout ----
+
+thread 'stop_and_drop_terminate_process_group' (2416991) panicked at crates/sbf-app/tests/sensing_e3.rs:75:79:
+called `Result::unwrap()` on an `Err` value: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    stop_and_drop_terminate_process_group
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.03s
+
+error: test failed, to rerun pass `-p sbf-app --test sensing_e3`

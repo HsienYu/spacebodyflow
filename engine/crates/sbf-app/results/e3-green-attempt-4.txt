@@ -1,0 +1,29 @@
+Running as unit: run-p2416158-i10771841.scope; invocation ID: 4082e3772e004538b71dec186718ec84
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+error[E0502]: cannot borrow `*self` as immutable because it is also borrowed as mutable
+   --> crates/sbf-app/src/sensing.rs:135:20
+    |
+133 |         let Some(child) = &mut self.child else { return; };
+    |                           --------------- mutable borrow occurs here
+134 |         let status = child.try_wait();
+135 |         let tail = self.log_tail();
+    |                    ^^^^ immutable borrow occurs here
+...
+155 |             unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM); }
+    |                                   ----- mutable borrow later used here
+
+error[E0499]: cannot borrow `*self` as mutable more than once at a time
+   --> crates/sbf-app/src/sensing.rs:148:124
+    |
+133 | ...e(child) = &mut self.child else { return; };
+    |               --------------- first mutable borrow occurs here
+...
+148 | ... self.phase = SourcePhase::Error; self.message = format!("No fps_a= within 20 seconds of Opened:; {tail}"); self.stop_process();
+    |                                                                                                                ^^^^ second mutable borrow occurs here
+...
+155 | ...afe { libc::kill(-(child.id() as i32), libc::SIGTERM); }
+    |                       ----- first borrow later used here
+
+Some errors have detailed explanations: E0499, E0502.
+For more information about an error, try `rustc --explain E0499`.
+error: could not compile `sbf-app` (lib) due to 2 previous errors

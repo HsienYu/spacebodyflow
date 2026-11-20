@@ -1,0 +1,23 @@
+Running as unit: run-p2424019-i10858773.scope; invocation ID: 12053a59faaf43dc8778ab3e35610fa1
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e3-transport/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running tests/transport_e3.rs (target/debug/deps/transport_e3-b59be89740a73f8c)
+
+running 1 test
+test transport_record_stop_and_playback_controls ... FAILED
+
+failures:
+
+---- transport_record_stop_and_playback_controls stdout ----
+
+thread 'transport_record_stop_and_playback_controls' (2424097) panicked at crates/sbf-app/tests/transport_e3.rs:11:5:
+assertion failed: !app.transport_enabled(TransportAction::Record)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    transport_record_stop_and_playback_controls
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p sbf-app --test transport_e3`
