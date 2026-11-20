@@ -37,6 +37,7 @@ Workflow: Hybrid verification (Section 7) -- user classified it as hardware / re
 - The dancer must not stay locked to the centre of the volume: the dancer moves through the volume as they move in the room; locking stays available as an option (user, mid-turn 2026-11-20: "舞者目前是鎖定在中心 要可以解鎖").
 - App layout (user, after the first E2 screenshots): camera input, record and takes, timeline and export belong in a bottom transport bar with record, play, pause and stop; cameras are selected and started inside the app; the 3D view must zoom and rotate.
 - Calibration gets its own screen in the app; the dancer walks to the middle and the operator sets the centre from there (user, 2026-11-20). Contract change: the placement offset is persisted in `Settings` (`room_to_volume_m`); when set, no auto-align on the first pose.
+- Trackpad navigation only while Shift is held (user, 2026-11-20): Shift + two-finger scroll orbits, Shift + pinch zooms, Shift + Option + two-finger scroll pans; without Shift the trackpad does not move the view. Mouse unchanged.
 - Classification (coordinator): engine features (volume, initial position, lattice sim, timeline, recording, export) are kept product work, so full TDD (Section 5) in a new crate, porting spike code through tests; two-camera sensing is hybrid (Section 7): calibration and triangulation math under tests, the camera path under a manual protocol.
 
 ## Tasks
