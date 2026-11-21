@@ -56,6 +56,12 @@ impl CenterSampler {
             CenterPhase::Countdown
         };
     }
+    pub fn reject_people_count(&mut self) {
+        if self.phase == CenterPhase::Sampling {
+            self.phase = CenterPhase::Error;
+            self.message = "Set center needs exactly one tracked person. Retry.".into();
+        }
+    }
     pub fn observe(&mut self, now: Duration, pelvis: Option<[f32; 2]>) {
         let Some(start) = self.started else {
             return;

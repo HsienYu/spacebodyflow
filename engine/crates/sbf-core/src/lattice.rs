@@ -81,6 +81,22 @@ impl Lattice {
         }
     }
 }
+impl Lattice {
+    /// Test oracle: one step evaluating every capsule for every dot, in index order,
+    /// single-threaded. Far capsules add exactly zero force, so `step` must match it bit for bit.
+    #[doc(hidden)]
+    pub fn step_all_capsules_for_test(&mut self, capsules: &[Capsule], settings: &Settings) {
+        let all: Vec<usize> = (0..capsules.len()).collect();
+        for ((p, v), r) in self
+            .position
+            .iter_mut()
+            .zip(&mut self.velocity)
+            .zip(&self.rest)
+        {
+            integrate(p, v, r, capsules, all.iter().copied(), settings);
+        }
+    }
+}
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -88,21 +104,32 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// Per-cell capsule bitsets over a CELL grid: `words` u64 words per cell, capsule `i` is bit
+/// `i % 64` of word `i / 64`. Indices are visited in ascending order, so the force sum has the
+/// same order as a full scan. Dots outside the volume, or a grid too large to allocate,
+/// evaluate every capsule.
 struct Masks {
-    bits: Vec<u32>,
+    bits: Vec<u64>,
+    words: usize,
     dims: [usize; 3],
     volume: [f32; 3],
+    count: usize,
     all: bool,
 }
+const MAX_MASK_WORDS: usize = 4_000_000;
 impl Masks {
     fn new(caps: &[Capsule], volume: [f32; 3]) -> Self {
         let dims = volume.map(|v| (v / CELL).ceil() as usize);
-        let cells = dims.iter().try_fold(1usize, |n, &d| n.checked_mul(d));
-        let all = caps.len() > 32 || cells.is_none_or(|n| n > 1_000_000);
+        let words = caps.len().div_ceil(64).max(1);
+        let total = dims
+            .iter()
+            .try_fold(1usize, |n, &d| n.checked_mul(d))
+            .and_then(|cells| cells.checked_mul(words));
+        let all = total.is_none_or(|n| n > MAX_MASK_WORDS);
         let mut bits = if all {
             Vec::new()
         } else {
-            vec![0u32; cells.unwrap()]
+            vec![0u64; total.unwrap()]
         };
         if !all {
             for (i, c) in caps.iter().enumerate() {
@@ -121,10 +148,11 @@ impl Masks {
                 if (0..3).any(|k| lo[k] >= dims[k] || hi[k] < lo[k]) {
                     continue;
                 }
+                let (word, bit) = (i / 64, 1u64 << (i % 64));
                 for z in lo[2]..=hi[2] {
                     for y in lo[1]..=hi[1] {
                         for x in lo[0]..=hi[0] {
-                            bits[x + dims[0] * (y + dims[1] * z)] |= 1u32 << i;
+                            bits[(x + dims[0] * (y + dims[1] * z)) * words + word] |= bit;
                         }
                     }
                 }
@@ -132,17 +160,21 @@ impl Masks {
         }
         Self {
             bits,
+            words,
             dims,
             volume,
+            count: caps.len(),
             all,
         }
     }
-    fn at(&self, p: [f32; 3]) -> u32 {
+    /// The cell's words, or None when every capsule must be evaluated.
+    fn at(&self, p: [f32; 3]) -> Option<&[u64]> {
         if self.all || (0..3).any(|k| p[k] < 0.0 || p[k] >= self.volume[k]) {
-            return u32::MAX;
+            return None;
         }
         let xyz = p.map(|x| (x / CELL) as usize);
-        self.bits[xyz[0] + self.dims[0] * (xyz[1] + self.dims[1] * xyz[2])]
+        let cell = xyz[0] + self.dims[0] * (xyz[1] + self.dims[1] * xyz[2]);
+        Some(&self.bits[cell * self.words..(cell + 1) * self.words])
     }
 }
 fn update(
@@ -153,11 +185,35 @@ fn update(
     masks: &Masks,
     s: &Settings,
 ) {
+    match masks.at(*pos) {
+        None => integrate(pos, vel, rest, caps, 0..masks.count, s),
+        Some(words) => {
+            let indices = words.iter().enumerate().flat_map(|(w, &word)| {
+                let mut bits = word;
+                std::iter::from_fn(move || {
+                    if bits == 0 {
+                        return None;
+                    }
+                    let i = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    Some(w * 64 + i)
+                })
+            });
+            integrate(pos, vel, rest, caps, indices, s);
+        }
+    }
+}
+/// Sum the forces of the given capsules (ascending index order) and integrate one step.
+fn integrate(
+    pos: &mut [f32; 3],
+    vel: &mut [f32; 3],
+    rest: &[f32; 3],
+    caps: &[Capsule],
+    indices: impl Iterator<Item = usize>,
+    s: &Settings,
+) {
     let mut force = [0.0f32; 3];
-    let mut bits = masks.at(*pos);
-    while bits != 0 {
-        let i = bits.trailing_zeros() as usize;
-        bits &= bits - 1;
+    for i in indices {
         let Some(c) = caps.get(i) else { continue };
         if c.radius <= 0.0 {
             continue;

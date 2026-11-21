@@ -1,0 +1,34 @@
+   Compiling sbf-core v0.1.0 (/home/uglycat/GitRepos/spacebodyflow-e8-mask/engine/crates/sbf-core)
+    Finished `release` profile [optimized] target(s) in 0.23s
+     Running tests/mask_capsules.rs (/tmp/claude-1000/-home-uglycat-GitRepos-spacebodyflow/e453f56b-b350-4b84-99bb-c769331fa9ef/scratchpad/e8-target/release/deps/mask_capsules-45dbebce731784db)
+
+running 5 tests
+test capsules_beyond_32_push_dots ... FAILED
+test print_golden_digests ... ignored, records golden digests
+test many_capsules_match_brute_force_reference ... FAILED
+test up_to_32_capsules_bit_identical_to_previous_mask ... ok
+test many_capsules_parallel_matches_single_thread ... ok
+
+failures:
+
+---- capsules_beyond_32_push_dots stdout ----
+
+thread 'capsules_beyond_32_push_dots' (2394515) panicked at crates/sbf-core/tests/mask_capsules.rs:130:13:
+capsule 33 of 60 pushed no dot
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- many_capsules_match_brute_force_reference stdout ----
+
+thread 'many_capsules_match_brute_force_reference' (2394516) panicked at crates/sbf-core/tests/mask_capsules.rs:161:5:
+assertion `left == right` failed
+  left: 4783295556074991863
+ right: 6121856168907791017
+
+
+failures:
+    capsules_beyond_32_push_dots
+    many_capsules_match_brute_force_reference
+
+test result: FAILED. 2 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.57s
+
+error: test failed, to rerun pass `-p sbf-core --test mask_capsules`

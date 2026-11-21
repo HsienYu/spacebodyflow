@@ -1,0 +1,17 @@
+Running as unit: run-p2250389-i14793951.scope; invocation ID: f8adf2b2b92a4c78a7cfee882db5ceef
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+fps=22.2 sim_ms=43.00 render_ms=1.02 sim_ratio=0.74 dots=226981 packets_per_s=0.0
+fps=24.4 sim_ms=37.58 render_ms=0.76 sim_ratio=0.81 dots=226981 packets_per_s=0.0
+fps=24.5 sim_ms=39.97 render_ms=0.82 sim_ratio=0.82 dots=226981 packets_per_s=0.0
+fps=24.3 sim_ms=41.13 render_ms=0.82 sim_ratio=0.81 dots=226981 packets_per_s=0.0
+fps=24.0 sim_ms=38.52 render_ms=0.77 sim_ratio=0.80 dots=226981 packets_per_s=0.0
+fps=23.8 sim_ms=38.41 render_ms=0.76 sim_ratio=0.79 dots=226981 packets_per_s=0.0
+fps=23.6 sim_ms=39.00 render_ms=0.73 sim_ratio=0.79 dots=226981 packets_per_s=0.0
+fps=25.2 sim_ms=37.47 render_ms=0.77 sim_ratio=0.84 dots=226981 packets_per_s=0.0
+fps=24.8 sim_ms=38.30 render_ms=0.75 sim_ratio=0.83 dots=226981 packets_per_s=0.0
+fps=25.2 sim_ms=37.19 render_ms=0.73 sim_ratio=0.84 dots=226981 packets_per_s=0.0
+fps=25.9 sim_ms=38.52 render_ms=0.75 sim_ratio=0.86 dots=226981 packets_per_s=0.0
+fps=24.7 sim_ms=37.95 render_ms=0.77 sim_ratio=0.82 dots=226981 packets_per_s=0.0
+fps=25.4 sim_ms=39.12 render_ms=0.70 sim_ratio=0.85 dots=226981 packets_per_s=0.0
+fps=25.4 sim_ms=35.76 render_ms=0.76 sim_ratio=0.85 dots=226981 packets_per_s=0.0
+fps=25.6 sim_ms=39.58 render_ms=0.77 sim_ratio=0.85 dots=226981 packets_per_s=0.0

@@ -1,0 +1,37 @@
+Running as unit: run-p2095408-i14717420.scope; invocation ID: 4c7c6c051551480d8451b9b43390c107
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e8-multi/engine/crates/sbf-app)
+warning: unused variable: `now`
+    --> crates/sbf-app/src/main.rs:1403:30
+     |
+1403 |     fn can_set_center(&self, now: Instant) -> bool {
+     |                              ^^^ help: if this is intentional, prefix it with an underscore: `_now`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: `sbf-app` (bin "sbf-app") generated 1 warning (run `cargo fix --bin "sbf-app" -p sbf-app` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.39s
+     Running tests/multi_e8.rs (target/debug/deps/multi_e8-d96723716d5b3bf2)
+
+running 4 tests
+test tracking_args_restart_and_status ... ok
+test hull_uses_floor_marks_and_has_hint_for_too_few ... FAILED
+test udp_v1_three_people_reach_engine ... ok
+test stable_colors_and_synthetic_paths ... ok
+
+failures:
+
+---- hull_uses_floor_marks_and_has_hint_for_too_few stdout ----
+
+thread 'hull_uses_floor_marks_and_has_hint_for_too_few' (2096208) panicked at crates/sbf-app/tests/multi_e8.rs:22:5:
+assertion `left == right` failed
+  left: 3
+ right: 4
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    hull_uses_floor_marks_and_has_hint_for_too_few
+
+test result: FAILED. 3 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+
+error: test failed, to rerun pass `-p sbf-app --test multi_e8`

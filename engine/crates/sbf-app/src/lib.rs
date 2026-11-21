@@ -23,6 +23,7 @@ use std::{
 
 pub mod calibration;
 pub mod center;
+pub mod multi;
 pub mod sensing;
 pub mod storage;
 

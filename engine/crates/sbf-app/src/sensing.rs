@@ -1,4 +1,4 @@
-use crate::{CameraEntry, parse_camera_list};
+use crate::{CameraEntry, multi::TrackingSettings, parse_camera_list};
 use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom},
@@ -226,13 +226,25 @@ impl SensingSupervisor {
         Ok(())
     }
     pub fn start(&mut self, a: &str, b: &str, target: &str) -> Result<(), String> {
+        self.start_with_tracking(a, b, target, &TrackingSettings::default())
+    }
+    pub fn start_with_tracking(
+        &mut self,
+        a: &str,
+        b: &str,
+        target: &str,
+        tracking: &TrackingSettings,
+    ) -> Result<(), String> {
         if a.is_empty() || b.is_empty() {
             return Err("Select both cameras".into());
         }
         if a == b {
             return Err("Camera A and B must be different".into());
         }
-        self.launch(&["--cam-a", a, "--cam-b", b, "--target", target], false)
+        let args = tracking.args()?;
+        let mut all = vec!["--cam-a", a, "--cam-b", b, "--target", target];
+        all.extend(args.iter().map(String::as_str));
+        self.launch(&all, false)
     }
     pub fn calibrate(&mut self, a: &str, b: &str) -> Result<(), String> {
         if a.is_empty() || b.is_empty() || a == b {

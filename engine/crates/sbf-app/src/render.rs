@@ -1,5 +1,6 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
+use sbf_app::multi::person_color;
 use sbf_core::lattice::Capsule;
 use sbf_export::fluid::FluidMesh;
 #[repr(C)]
@@ -114,6 +115,8 @@ pub struct Renderer {
     depth: wgpu::TextureView,
     width: u32,
     height: u32,
+    colored_capsules: Vec<(u32, Capsule)>,
+    area_outline: Vec<[f32; 3]>,
 }
 impl Renderer {
     pub async fn new(
@@ -351,7 +354,13 @@ impl Renderer {
             depth,
             width,
             height,
+            colored_capsules: Vec::new(),
+            area_outline: Vec::new(),
         })
+    }
+    pub fn set_overlays(&mut self, capsules: &[(u32, Capsule)], area: Vec<[f32; 3]>) {
+        self.colored_capsules = capsules.to_vec();
+        self.area_outline = area;
     }
     pub fn resize(&mut self, w: u32, h: u32) {
         self.width = w.max(1);
@@ -438,7 +447,13 @@ impl Renderer {
         uniform.dot_style[2] = if self.mesh_buffer.is_some() { 1.0 } else { 0.0 };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
-        let lines = scene_lines(caps, volume, marker);
+        let lines = scene_lines(
+            caps,
+            &self.colored_capsules,
+            &self.area_outline,
+            volume,
+            marker,
+        );
         let line_buf = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -634,7 +649,13 @@ fn make_depth(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
         })
         .create_view(&Default::default())
 }
-fn scene_lines(caps: &[Capsule], volume: [f32; 3], marker: [f32; 2]) -> Vec<Line> {
+fn scene_lines(
+    caps: &[Capsule],
+    colored: &[(u32, Capsule)],
+    area: &[[f32; 3]],
+    volume: [f32; 3],
+    marker: [f32; 2],
+) -> Vec<Line> {
     let mut lines = Vec::new();
     let grid = [0.19, 0.28, 0.39, 0.55];
     let box_color = [0.42, 0.58, 0.72, 0.9];
@@ -684,12 +705,21 @@ fn scene_lines(caps: &[Capsule], volume: [f32; 3], marker: [f32; 2]) -> Vec<Line
         [marker[0], 0.0, marker[1] + 0.15],
         [1.0, 0.35, 0.35, 1.0],
     );
-    for c in caps {
-        add(
-            [c.a[0], c.a[1], c.a[2]],
-            [c.b[0], c.b[1], c.b[2]],
-            [1.0, 0.82, 0.33, 1.0],
-        );
+    for i in 0..area.len() {
+        let mut a = area[i];
+        let mut b = area[(i + 1) % area.len()];
+        a[1] += 0.008;
+        b[1] += 0.008;
+        add(a, b, [0.28, 1.0, 0.72, 1.0]);
+    }
+    if colored.is_empty() {
+        for c in caps {
+            add(c.a, c.b, person_color(0));
+        }
+    } else {
+        for (id, c) in colored {
+            add(c.a, c.b, person_color(*id));
+        }
     }
     lines
 }
