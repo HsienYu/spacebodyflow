@@ -1,4 +1,4 @@
-"""Camera-independent calibration, pairing, fusion, and pose-stream v0."""
+"""Camera-independent calibration, pairing, fusion, and pose streams."""
 import json
 import math
 import socket
@@ -211,11 +211,237 @@ def triangulate_two(ua,ub,Ka,Ra,ta,Kb,Rb,tb,max_residual_px=8.,min_baseline_m=.0
     return p
 
 
+class TrackingArea:
+    """Convex floor polygon; margin is the Euclidean distance from its edge."""
+    def __init__(self, vertices, margin=0.):
+        if not math.isfinite(margin) or margin < 0: raise ValueError('area margin must be finite and nonnegative')
+        self.vertices = vertices
+        self.margin = margin
+
+    @classmethod
+    def from_marks(cls, marks, margin=0.):
+        marks = np.asarray(marks, float)
+        if marks.ndim != 2 or marks.shape[1] != 3 or not np.isfinite(marks).all():
+            raise ValueError('floor marks must have finite x,y,z coordinates')
+        points = sorted(set(map(tuple, marks[marks[:, 1] == 0][:, [0, 2]])))
+        if len(points) < 3: raise ValueError('at least 3 distinct floor marks are required')
+        def cross(o, a, b): return (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0])
+        lower = []
+        for p in points:
+            while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0: lower.pop()
+            lower.append(p)
+        upper = []
+        for p in reversed(points):
+            while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0: upper.pop()
+            upper.append(p)
+        hull = lower[:-1] + upper[:-1]
+        if len(hull) < 3: raise ValueError('collinear floor marks')
+        return cls(hull, margin)
+
+    def signed_distance(self, point):
+        x, z = point
+        if not math.isfinite(x) or not math.isfinite(z): raise ValueError('floor point must be finite')
+        distances = []
+        inside = True
+        for a, b in zip(self.vertices, self.vertices[1:] + self.vertices[:1]):
+            edge = np.subtract(b, a); delta = np.subtract((x, z), a)
+            cross = edge[0]*delta[1] - edge[1]*delta[0]
+            inside &= cross >= -1e-9
+            u = np.clip(np.dot(delta, edge) / np.dot(edge, edge), 0, 1)
+            distances.append(float(np.linalg.norm(delta - u*edge)))
+        d = min(distances) + self.margin
+        return d if inside else self.margin - min(distances)
+
+    def contains(self, point): return self.signed_distance(point) >= -1e-9
+
+
+def _validate_view(view):
+    if not isinstance(view, dict): raise ValueError('pose landmarks must be a mapping')
+    for name, value in view.items():
+        if name not in JOINT_NAMES or len(value) != 2: raise ValueError('invalid pose landmark')
+        pixel, conf = value
+        if np.asarray(pixel).shape != (2,) or not np.isfinite(pixel).all() or not math.isfinite(conf):
+            raise ValueError('pose landmarks must be finite')
+        if not 0 <= conf <= 1: raise ValueError('invalid pose confidence')
+
+
+def _assignment(costs, threshold):
+    """Exact maximum-cardinality, minimum-cost assignment for at most six poses."""
+    rows = len(costs); cols = len(costs[0]) if rows else 0
+    best = (1, float('inf'), ())
+    def visit(i, used, pairs, total):
+        nonlocal best
+        if i == rows:
+            key = (-len(pairs), total, tuple(pairs))
+            if key < best: best = key
+            return
+        visit(i+1, used, pairs, total)
+        for j in range(cols):
+            if j not in used and costs[i][j] <= threshold:
+                visit(i+1, used | {j}, pairs + [(i, j)], total + costs[i][j])
+    visit(0, set(), [], 0.)
+    return list(best[2])
+
+
+def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b):
+    Ra, ta = pose_a; Rb, tb = pose_b
+    R = Rb @ Ra.T; t = tb - R @ ta
+    tx = np.array([[0, -t[2], t[1]], [t[2], 0, -t[0]], [-t[1], t[0], 0.]])
+    F = np.linalg.inv(Kb).T @ tx @ R @ np.linalg.inv(Ka)
+    errors = []
+    for name in a.keys() & b.keys():
+        ua, ca = a[name]; ub, cb = b[name]
+        if min(ca, cb) < .5: continue
+        xa = np.array([*ua, 1.]); xb = np.array([*ub, 1.])
+        lb = F @ xa; la = F.T @ xb
+        if np.linalg.norm(lb[:2]) < 1e-12 or np.linalg.norm(la[:2]) < 1e-12: continue
+        e = abs(xb @ lb) * .5 * (1/np.linalg.norm(lb[:2]) + 1/np.linalg.norm(la[:2]))
+        errors.append(e)
+    if len(errors) < 3: return float('inf')
+    return float(np.median(errors))
+
+
+def match_poses(views_a, views_b, Ka, pose_a, Kb, pose_b, threshold_px=6.):
+    """Global assignment by median symmetric epipolar error, rejecting >6 px."""
+    for view in [*views_a, *views_b]: _validate_view(view)
+    costs = [[_epipolar_cost(a, b, Ka, pose_a, Kb, pose_b) for b in views_b] for a in views_a]
+    pairs = _assignment(costs, threshold_px)
+    return pairs, [i for i in range(len(views_a)) if all(i != x for x, _ in pairs)], [j for j in range(len(views_b)) if all(j != y for _, y in pairs)]
+
+
+def _joint_position(joints, name):
+    j = next((j for j in joints if j['name'] == name), None)
+    return np.array([j[k] for k in ('x', 'y', 'z')]) if j else None
+
+
+def _floor_point(joints):
+    left = _joint_position(joints, 'left_ankle'); right = _joint_position(joints, 'right_ankle')
+    point = (left + right) / 2 if left is not None and right is not None else _joint_position(joints, 'pelvis')
+    return point[[0, 2]] if point is not None else None
+
+
+def _body_position(joints):
+    pelvis = _joint_position(joints, 'pelvis')
+    if pelvis is not None: return pelvis
+    ankles = [_joint_position(joints, name) for name in ('left_ankle', 'right_ankle')]
+    ankles = [ankle for ankle in ankles if ankle is not None]
+    return np.mean(ankles, axis=0) if ankles else None
+
+
+class MultiPersonTracker:
+    """Associate detections across views, then to persistent 3D person tracks."""
+    def __init__(self, Ka, pose_a, Kb, pose_b, area, mode='single', max_people=4):
+        if mode not in ('single', 'multi'): raise ValueError('people must be single or multi')
+        if not isinstance(max_people, int) or not 1 <= max_people <= 4: raise ValueError('max people must be 1 to 4')
+        self.Ka, self.a, self.Kb, self.b = Ka, pose_a, Kb, pose_b
+        self.area, self.mode, self.max_people = area, mode, max_people
+        self.tracks = {}; self.next_id = 0; self.id_switches = 0
+
+    def _fuse(self, tracker, a, b, t_ns):
+        joints = []
+        for name in sorted(a.keys() | b.keys()):
+            ua, ca = a.get(name, (None, 0)); ub, cb = b.get(name, (None, 0))
+            joint = tracker.update(name, ua, ca, ub, cb, t_ns)
+            if joint: joints.append(joint)
+        return joints
+
+    def process(self, views_a, views_b, t_ns):
+        pairs, unmatched_a, unmatched_b = match_poses(views_a, views_b, self.Ka, self.a, self.Kb, self.b)
+        detected = len(pairs) + len(unmatched_a) + len(unmatched_b)
+        for ident, track in list(self.tracks.items()):
+            if t_ns - track['seen'] > 1_000_000_000: del self.tracks[ident]
+        candidates = []
+        for i, j in pairs:
+            temp = JointTracker(self.Ka, self.a, self.b, self.Kb)
+            joints = self._fuse(temp, views_a[i], views_b[j], t_ns)
+            position = _floor_point(joints)
+            pelvis = _body_position(joints)
+            if position is not None and pelvis is not None: candidates.append((i, j, position, joints, pelvis))
+        # Predict from the last two positions; a 3 m/s speed gate rejects teleports.
+        track_ids = list(self.tracks)
+        costs = []
+        for ident in track_ids:
+            track = self.tracks[ident]
+            dt = max(0, (t_ns - track['seen']) / 1e9)
+            predicted = track['position3d'] + track['velocity'] * dt
+            costs.append([float(np.linalg.norm(predicted - item[4])) if np.linalg.norm(item[4] - track['position3d']) <= 3*max(dt, .033) + .06 else float('inf') for item in candidates])
+        assigned = _assignment(costs, 1.0)
+        used = set()
+        seen_ids = set()
+        for row, col in assigned:
+            ident = track_ids[row]; track = self.tracks[ident]; i, j, position, _, pelvis = candidates[col]
+            joints = self._fuse(track['joints_tracker'], views_a[i], views_b[j], t_ns)
+            dt = max((t_ns - track['seen']) / 1e9, .001)
+            track['velocity'] = .5*track['velocity'] + .5*(pelvis-track['position3d'])/dt
+            track['position'] = position; track['position3d'] = pelvis; track['seen'] = t_ns; track['joints'] = joints
+            used.add(col); seen_ids.add(ident)
+        for col, (i, j, position, joints, pelvis) in enumerate(candidates):
+            if col in used or not self.area.contains(position): continue
+            if self.next_id > 0xffffffff: raise ValueError('track id exceeds u32')
+            if any(ident not in seen_ids and 0 <= t_ns-track['seen'] <= 500_000_000
+                   and np.linalg.norm(pelvis-track['position3d']) < .75
+                   for ident, track in self.tracks.items()):
+                self.id_switches += 1
+            tracker = JointTracker(self.Ka, self.a, self.b, self.Kb)
+            joints = self._fuse(tracker, views_a[i], views_b[j], t_ns)
+            ident = self.next_id; self.next_id += 1
+            self.tracks[ident] = dict(position=position, position3d=pelvis, velocity=np.zeros(3), seen=t_ns, joints=joints, joints_tracker=tracker, entered=t_ns)
+            seen_ids.add(ident)
+        # Unmatched detections can update only an existing track, using its own ray depth.
+        for side, indices, views, K, pose in (('a', unmatched_a, views_a, self.Ka, self.a), ('b', unmatched_b, views_b, self.Kb, self.b)):
+            options = []
+            available = [ident for ident in self.tracks if ident not in seen_ids]
+            for ident in available:
+                track = self.tracks[ident]
+                R, t = pose; camera_p = K @ (R @ track['position3d'] + t)
+                expected = camera_p[:2] / camera_p[2]
+                row = []
+                for idx in indices:
+                    landmark = views[idx].get('pelvis')
+                    row.append(float(np.linalg.norm(landmark[0] - expected)) if landmark else float('inf'))
+                options.append(row)
+            for row, col in _assignment(options, 45.):
+                ident = available[row]; track = self.tracks[ident]
+                a = views[indices[col]] if side == 'a' else {}
+                b = views[indices[col]] if side == 'b' else {}
+                joints = self._fuse(track['joints_tracker'], a, b, t_ns)
+                position = _floor_point(joints)
+                pelvis = _body_position(joints)
+                if position is None or pelvis is None or np.linalg.norm(pelvis-track['position3d']) > 3*max((t_ns-track['seen'])/1e9, .033)+.06: continue
+                track['position'] = position; track['position3d'] = pelvis; track['seen'] = t_ns; track['joints'] = joints
+                seen_ids.add(ident)
+        outside = 0
+        for ident in list(seen_ids):
+            track = self.tracks[ident]
+            if self.area.signed_distance(track['position']) < -.1:
+                del self.tracks[ident]; seen_ids.remove(ident); outside += 1
+        # A fresh single-view detection has no room-space floor point yet.
+        outside += sum(not self.area.contains(item[2]) for col, item in enumerate(candidates) if col not in used)
+        visible = [dict(id=ident, joints=self.tracks[ident]['joints']) for ident in sorted(seen_ids, key=lambda ident: (self.tracks[ident]['entered'], ident))]
+        limit = 1 if self.mode == 'single' else self.max_people
+        return dict(people=visible[:limit], detected=detected, outside=min(outside, detected), unmatched_a=len(unmatched_a), unmatched_b=len(unmatched_b), id_switches=self.id_switches)
+
+
 def validate_message(msg):
-    if msg.get('v')!=0 or msg.get('space')!='room' or msg.get('source')!='mediapipe-stereo': raise ValueError('invalid pose stream header')
+    if msg.get('v') not in (0, 1) or msg.get('space')!='room' or msg.get('source')!='mediapipe-stereo': raise ValueError('invalid pose stream header')
     if not isinstance(msg.get('frame'),int) or msg['frame']<0: raise ValueError('invalid frame counter')
     if not isinstance(msg.get('t_capture_ns'),int) or not isinstance(msg.get('t_send_ns'),int) or msg['t_send_ns']<msg['t_capture_ns']: raise ValueError('invalid timestamps')
-    for j in msg.get('joints',[]):
+    if msg['v'] == 1:
+        if msg.get('mode') not in ('single', 'multi'): raise ValueError('invalid people mode')
+        if any(not isinstance(msg.get(k), int) or msg[k] < 0 for k in ('detected', 'outside')) or msg['outside'] > msg['detected']:
+            raise ValueError('invalid people counts')
+        people = msg.get('people')
+        if not isinstance(people, list) or len(people) > 4 or len(people) > msg['detected']:
+            raise ValueError('invalid people list')
+        ids = [person.get('id') for person in people]
+        if any(type(ident) is not int or ident < 0 or ident > 0xffffffff for ident in ids) or len(set(ids)) != len(ids):
+            raise ValueError('invalid person id')
+        lists = [person.get('joints') for person in people]
+    else:
+        lists = [msg.get('joints')]
+    if any(not isinstance(joints, list) for joints in lists): raise ValueError('invalid joints list')
+    for j in (j for joints in lists for j in joints):
+        if not isinstance(j, dict): raise ValueError('invalid joint')
         if j.get('name') not in JOINT_NAMES: raise ValueError('invalid joint name')
         if any(not isinstance(j.get(k),(float,int)) or not math.isfinite(j[k]) for k in ('x','y','z','conf')) or not 0<=j['conf']<=1: raise ValueError('invalid joint coordinates or confidence')
     return True
@@ -223,8 +449,11 @@ def validate_message(msg):
 
 class PoseSender:
     def __init__(self,target): self.target=target; self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); self.frame=0
-    def send(self,capture_ns,joints):
-        msg=dict(v=0,source='mediapipe-stereo',frame=self.frame,t_capture_ns=int(capture_ns),t_send_ns=time.monotonic_ns(),space='room',joints=joints)
+    def send(self,capture_ns,joints,*,mode='single',detected=0,outside=0,stream_version=0):
+        msg=dict(v=stream_version,source='mediapipe-stereo',frame=self.frame,t_capture_ns=int(capture_ns),t_send_ns=time.monotonic_ns(),space='room')
+        if stream_version == 0: msg['joints'] = joints
+        elif stream_version == 1: msg.update(mode=mode,detected=detected,outside=outside,people=joints)
+        else: raise ValueError('stream version must be 0 or 1')
         validate_message(msg)
         self.socket.sendto(json.dumps(msg,separators=(',',':')).encode(),self.target)
         self.frame+=1

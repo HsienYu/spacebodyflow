@@ -18,7 +18,7 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, JointTracker, Pairer, PoseSender, calibrate, load_calibration, load_marks, select_camera
+from core import NAMES, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, load_calibration, load_marks, select_camera
 
 HERE=Path(__file__).resolve().parent
 
@@ -143,24 +143,25 @@ def calibrate_camera(capture,marks,fov):
 
 
 def landmarks(result,size):
-    if not result.pose_landmarks: return {}
-    pts=result.pose_landmarks[0]
     w,h=size
-    values={name:((float(pts[i].x*w),float(pts[i].y*h)),float(np.clip(pts[i].visibility,0,1))) for i,name in NAMES.items() if pts[i].visibility>=.2}
-    for derived,left,right in [('pelvis','left_hip','right_hip'),('neck','left_shoulder','right_shoulder')]:
-        if left in values and right in values:
-            a,ca=values[left]; b,cb=values[right]
-            values[derived]=(((a[0]+b[0])/2,(a[1]+b[1])/2),min(ca,cb))
-    if 'nose' in values: values['head']=values['nose']
-    return values
+    poses=[]
+    for pts in result.pose_landmarks or []:
+        values={name:((float(pts[i].x*w),float(pts[i].y*h)),float(np.clip(pts[i].visibility,0,1))) for i,name in NAMES.items() if np.isfinite((pts[i].x,pts[i].y,pts[i].visibility)).all() and pts[i].visibility>=.2}
+        for derived,left,right in [('pelvis','left_hip','right_hip'),('neck','left_shoulder','right_shoulder')]:
+            if left in values and right in values:
+                a,ca=values[left]; b,cb=values[right]
+                values[derived]=(((a[0]+b[0])/2,(a[1]+b[1])/2),min(ca,cb))
+        if 'nose' in values: values['head']=values['nose']
+        poses.append(values)
+    return poses
 
 
-def worker(side,capture,first_frame,size,output,errors,stop,model):
+def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses):
     try:
         import mediapipe as mp
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
-        options=vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.VIDEO,num_poses=1)
+        options=vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.VIDEO,num_poses=num_poses)
         with vision.PoseLandmarker.create_from_options(options) as detector:
             last_ms=-1; pending=first_frame
             while not stop.is_set():
@@ -185,7 +186,7 @@ def run(args):
     if not args.cam_a or not args.cam_b: raise ValueError('--cam-a and --cam-b are required; run --list-cameras')
     da=select_camera(all_devices,args.cam_a); db=select_camera(all_devices,args.cam_b)
     if da['id']==db['id']: raise ValueError('two distinct cameras are required')
-    marks=load_marks(args.marks) if args.calibrate else None
+    marks=load_marks(args.marks)
     captures=[]
     try:
         for d in (da,db):
@@ -212,18 +213,20 @@ def run(args):
         logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',handlers=[logging.StreamHandler(),logging.FileHandler(run_dir/'run.log')])
         print(f'Run log: {run_dir / "run.log"}')
         stream=open(run_dir/'joints.csv','w',newline='',encoding='utf-8')
-        writer=csv.writer(stream); writer.writerow(['frame','t_capture_ns','name','x','y','z','conf'])
+        writer=csv.writer(stream); writer.writerow(['frame','t_capture_ns','id','name','x','y','z','conf'])
         q=queue.Queue(maxsize=8); errors=queue.Queue(); stop=threading.Event()
         threads=[]
+        num_poses=3 if args.people=='single' else args.max_people+2
         for side,cap in zip('ab',captures):
             size=(cap.first[1].shape[1],cap.first[1].shape[0])
-            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task'),daemon=True)
+            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses),daemon=True)
             thread.start(); threads.append(thread)
-        tracker=JointTracker(np.asarray(cals[0]['intrinsics']),
-                             (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
-                             (np.asarray(cals[1]['rotation']),np.asarray(cals[1]['translation'])),
-                             np.asarray(cals[1]['intrinsics']))
-        pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]
+        tracker=MultiPersonTracker(np.asarray(cals[0]['intrinsics']),
+                                  (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
+                                  np.asarray(cals[1]['intrinsics']),
+                                  (np.asarray(cals[1]['rotation']),np.asarray(cals[1]['translation'])),
+                                  TrackingArea.from_marks(marks,args.area_margin),args.people,args.max_people)
+        pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0
         last_report=time.monotonic(); last_seen=time.monotonic()
         try:
             while True:
@@ -235,19 +238,19 @@ def run(args):
                     continue
                 last_seen=time.monotonic(); counts[side]+=1
                 for a,b,skew in pairer.push(side,item):
-                    t_capture=min(a[0],b[0]); joints=[]
-                    for name in sorted(set(a[1])|set(b[1])):
-                        pa,ca=a[1].get(name,(None,0)); pb,cb=b[1].get(name,(None,0))
-                        joint=tracker.update(name,pa,ca,pb,cb,t_capture)
-                        if joint: joints.append(joint)
-                    msg=sender.send(t_capture,joints)
-                    pairs+=1; misses+=not bool(joints); skews.append(skew/1e6); latencies.append((msg['t_send_ns']-t_capture)/1e6)
-                    for j in joints: writer.writerow([msg['frame'],t_capture,j['name'],j['x'],j['y'],j['z'],j['conf']])
+                    t_capture=min(a[0],b[0]); result=tracker.process(a[1],b[1],t_capture)
+                    selected=result['people']
+                    payload=selected[0]['joints'] if selected and args.stream_version==0 else ([] if args.stream_version==0 else selected)
+                    msg=sender.send(t_capture,payload,mode=args.people,detected=result['detected'],outside=result['outside'],stream_version=args.stream_version)
+                    pairs+=1; misses+=not bool(selected); skews.append(skew/1e6); latencies.append((msg['t_send_ns']-t_capture)/1e6)
+                    people+=len(selected); outside+=result['outside']; unmatched_a+=result['unmatched_a']; unmatched_b+=result['unmatched_b']
+                    for person in selected:
+                        for j in person['joints']: writer.writerow([msg['frame'],t_capture,person['id'],j['name'],j['x'],j['y'],j['z'],j['conf']])
                 now=time.monotonic()
                 if now-last_report>=1:
                     duration=now-last_report
-                    logging.info('fps_a=%.1f fps_b=%.1f pair_rate=%.1f skew_ms_p95=%.1f latency_ms_p95=%.1f tracking_loss_pct=%.1f dropped_a=%d dropped_b=%d',counts['a']/duration,counts['b']/duration,pairs/duration,float(np.percentile(skews,95)) if skews else 0,float(np.percentile(latencies,95)) if latencies else 0,100*misses/max(1,pairs),pairer.dropped_a,pairer.dropped_b)
-                    stream.flush(); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; last_report=now
+                    logging.info('fps_a=%.1f fps_b=%.1f pair_rate=%.1f skew_ms_p95=%.1f latency_ms_p95=%.1f tracking_loss_pct=%.1f dropped_a=%d dropped_b=%d people=%.1f outside=%d id_switches=%d unmatched_a=%d unmatched_b=%d',counts['a']/duration,counts['b']/duration,pairs/duration,float(np.percentile(skews,95)) if skews else 0,float(np.percentile(latencies,95)) if latencies else 0,100*misses/max(1,pairs),pairer.dropped_a,pairer.dropped_b,people/max(1,pairs),outside,tracker.id_switches,unmatched_a,unmatched_b)
+                    stream.flush(); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; last_report=now
         except KeyboardInterrupt: pass
         finally:
             stop.set(); sender.close(); stream.close()
@@ -260,6 +263,16 @@ def run(args):
 
 def main():
     parser=argparse.ArgumentParser()
+    def max_people(value):
+        try: count=int(value)
+        except ValueError as exc: raise argparse.ArgumentTypeError('max people must be 1 to 4') from exc
+        if not 1<=count<=4: raise argparse.ArgumentTypeError('max people must be 1 to 4')
+        return count
+    def area_margin(value):
+        try: margin=float(value)
+        except ValueError as exc: raise argparse.ArgumentTypeError('area margin must be finite and nonnegative') from exc
+        if not np.isfinite(margin) or margin<0: raise argparse.ArgumentTypeError('area margin must be finite and nonnegative')
+        return margin
     parser.add_argument('--list-cameras',action='store_true')
     parser.add_argument('--calibrate',action='store_true')
     parser.add_argument('--calibrate-from-clicks',type=Path)
@@ -268,6 +281,10 @@ def main():
     parser.add_argument('--fov',type=float,default=60.)
     parser.add_argument('--pair-ms',type=float,default=17.,help='maximum arrival-time difference, half of a 30 fps frame period')
     parser.add_argument('--target',default='127.0.0.1:9600')
+    parser.add_argument('--people',choices=('single','multi'),default='single')
+    parser.add_argument('--max-people',type=max_people,default=4)
+    parser.add_argument('--area-margin',type=area_margin,default=0.)
+    parser.add_argument('--stream-version',type=int,choices=(0,1),default=1)
     args=parser.parse_args()
     try: run(args)
     except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
