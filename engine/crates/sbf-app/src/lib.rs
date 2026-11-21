@@ -8,7 +8,7 @@ use sbf_export::{CubeOptions, ExportCounts, Selection, Snapshot, SurfaceOptions,
 use std::{
     fs::{self, OpenOptions},
     io::Cursor,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub mod calibration;
@@ -71,6 +71,15 @@ impl AppState {
         } else {
             snapshot_from_lattice(self.engine.lattice(), self.engine.settings())
         }
+    }
+    pub fn reset_dots(&mut self) -> Result<(), String> {
+        if self.timeline.is_some() {
+            return Err("Return to Live before resetting dots in Playback".into());
+        }
+        if self.recording {
+            return Err("Stop recording before resetting dots".into());
+        }
+        self.engine.reset_dots()
     }
     pub fn transport_enabled(&self, action: TransportAction) -> bool {
         match action {
@@ -420,6 +429,13 @@ pub struct ExportOptions {
     pub surface_radius_m: Option<f32>,
     pub iso_level: f32,
     pub blocky: bool,
+    pub geometry: Geometry,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Geometry {
+    #[default]
+    Cubes,
+    Points,
 }
 impl Default for ExportOptions {
     fn default() -> Self {
@@ -431,6 +447,7 @@ impl Default for ExportOptions {
             surface_radius_m: None,
             iso_level: 0.0,
             blocky: false,
+            geometry: Geometry::Cubes,
         }
     }
 }
@@ -494,6 +511,120 @@ pub fn default_export_path(dir: &Path, name: &str, seconds: f64, format: Format)
         format.extension()
     ))
 }
+pub fn view_mode_label(timeline: Option<&Timeline>, take_path: &str) -> String {
+    match timeline {
+        None => "LIVE".into(),
+        Some(t) => {
+            let name = Path::new(take_path)
+                .file_stem()
+                .and_then(|n| n.to_str())
+                .filter(|n| !n.is_empty())
+                .unwrap_or("take");
+            format!("PLAYBACK {name} {:.2} s", t.step_index() as f64 / 60.0)
+        }
+    }
+}
+pub fn export_status(format: Format, counts: ExportCounts, size: u64, path: &Path) -> String {
+    format!(
+        "Exported {}: {} dots, {} vertices, {} triangles, grid {:?} m, {} bytes, {}",
+        format.label(),
+        counts.dots,
+        counts.vertices,
+        counts.triangles,
+        counts.grid_cell_size_m,
+        size,
+        path.display()
+    )
+}
+#[derive(Default)]
+pub struct ExportDestination {
+    shown: String,
+    typed: Option<String>,
+}
+impl ExportDestination {
+    pub fn display(&self) -> &str {
+        &self.shown
+    }
+    pub fn user_typed(&mut self, text: &str) {
+        self.shown = text.to_owned();
+        self.typed = if text.trim().is_empty() {
+            None
+        } else {
+            Some(text.trim().to_owned())
+        };
+    }
+    pub fn show_written(&mut self, path: &Path) {
+        self.shown = path.display().to_string();
+    }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub fn resolve(
+        &self,
+        dir: &Path,
+        name: &str,
+        seconds: f64,
+        format: Format,
+    ) -> Result<PathBuf, String> {
+        let mut path = if let Some(input) = &self.typed {
+            let raw = PathBuf::from(input);
+            if raw.components().any(|c| c == Component::ParentDir) {
+                return Err(format!(
+                    "Export destination must not contain '..': {}",
+                    raw.display()
+                ));
+            }
+            if raw.is_absolute() {
+                raw
+            } else {
+                dir.join(raw)
+            }
+        } else {
+            default_export_path(dir, name, seconds, format)
+        };
+        let wanted = format.extension();
+        let ext = path
+            .extension()
+            .and_then(|v| v.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext != wanted {
+            if ["ply", "glb", "stl"].contains(&ext.as_str()) {
+                path.set_extension("");
+                if path.extension().and_then(|v| v.to_str()) != Some(wanted) {
+                    path.set_extension(wanted);
+                }
+            } else {
+                path = PathBuf::from(format!("{}.{}", path.display(), wanted));
+            }
+        }
+        let occupied = |candidate: &Path| -> Result<bool, String> {
+            match fs::symlink_metadata(candidate) {
+                Ok(_) => Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+                Err(e) => Err(format!(
+                    "Check export destination {}: {e}",
+                    candidate.display()
+                )),
+            }
+        };
+        if !occupied(&path)? {
+            return Ok(path);
+        }
+        let stem = path
+            .file_stem()
+            .ok_or("Export destination has no file name")?
+            .to_string_lossy();
+        let parent = path.parent().unwrap_or(dir);
+        for n in 2usize.. {
+            let candidate = parent.join(format!("{stem}-{n}.{wanted}"));
+            if !occupied(&candidate)? {
+                return Ok(candidate);
+            }
+        }
+        unreachable!()
+    }
+}
 pub fn export_to_path(
     s: &Snapshot,
     o: &ExportOptions,
@@ -506,8 +637,34 @@ pub fn export_to_path(
         .open(p)
         .map_err(|e| format!("export destination {}: {e}", p.display()))?;
     let result = match o.format {
-        Format::Ply => sbf_export::export_ply(s, o.selection(), &mut f),
-        Format::Glb => sbf_export::export_glb(s, o.selection(), &mut f),
+        Format::Ply => {
+            if o.geometry == Geometry::Cubes {
+                sbf_export::export_ply_cubes(
+                    s,
+                    o.selection(),
+                    CubeOptions {
+                        edge_m: o.cube_edge_m,
+                    },
+                    &mut f,
+                )
+            } else {
+                sbf_export::export_ply(s, o.selection(), &mut f)
+            }
+        }
+        Format::Glb => {
+            if o.geometry == Geometry::Cubes {
+                sbf_export::export_glb_cubes(
+                    s,
+                    o.selection(),
+                    CubeOptions {
+                        edge_m: o.cube_edge_m,
+                    },
+                    &mut f,
+                )
+            } else {
+                sbf_export::export_glb(s, o.selection(), &mut f)
+            }
+        }
         Format::StlCubes => sbf_export::export_stl_cubes(
             s,
             o.selection(),

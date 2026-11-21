@@ -6,9 +6,9 @@ The engine owns a deterministic CPU lattice in the volume frame: origin at a flo
 
 - `Settings::validate`, `to_json`, `from_json`: versioned settings and dot count.
 - `Engine::new`, `set_settings`, `step_with_pose`, `step_from_receiver`, `step_synthetic`, `align`: live stepping and placement.
-- `Engine::start_recording`, `stop_recording`: capture a `Take`.
+- `Engine::reset_dots`, `start_recording`, `stop_recording`: clear dot motion and capture a `Take`. Recording starts with a clean frame zero.
 - `Take::save`, `load`, `duration_seconds`: versioned compressed binary format with magic, counts and CRC32.
-- `Timeline::new`, `seek_step`, `seek_seconds`, `jog`, `set_speed`, `play`, `pause`, `advance`: frame-accurate transport.
+- `Timeline::new`, `seek_step`, `seek_seconds`, `jog`, `set_speed`, `play`, `pause`, `advance`: frame-accurate transport. Opening restores frame zero immediately, including older takes with a displaced initial frame.
 - `Lattice::rest`, `positions`, `velocities`: read-only slices in stable x-fastest order. `Engine` and `Timeline` expose `lattice`, `influencers` and `dancer_position` for rendering and export.
 - `pose::parse_packet`, `PoseTracker`, `UdpPoseReceiver`, `dancer`: pose stream v0 parsing, placement, nonblocking latest-pose receiver and synthetic source.
 

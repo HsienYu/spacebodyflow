@@ -1,0 +1,33 @@
+Running as unit: run-p285779-i12860285.scope; invocation ID: 95107f8cba39486c9ad9b709959bbbbd
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.74s
+     Running tests/app_logic.rs (target/debug/deps/app_logic-5560d171b6902fa5)
+
+running 11 tests
+test export_destination_tracks_only_typed_override_and_numbers_collisions ... FAILED
+test playback_open_failure_stays_live ... ok
+test settings_roundtrip_and_corruption_message ... ok
+test export_names_options_and_errors ... ok
+test status_labels_are_human_readable ... ok
+test step_budget_caps_catch_up_and_drops_excess ... ok
+test transport_sequences_and_edges ... ok
+test ui_default_displaced_export_uses_spacing_threshold ... ok
+test volume_and_camera_guards ... ok
+test reset_dots_requires_live_idle_and_open_snapshot_is_recorded ... ok
+test snapshots_match_live_and_playback_without_dancer ... ok
+
+failures:
+
+---- export_destination_tracks_only_typed_override_and_numbers_collisions stdout ----
+
+thread 'export_destination_tracks_only_typed_override_and_numbers_collisions' (287744) panicked at crates/sbf-app/tests/app_logic.rs:162:5:
+assertion failed: corrected.ends_with("a.stl")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    export_destination_tracks_only_typed_override_and_numbers_collisions
+
+test result: FAILED. 10 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+error: test failed, to rerun pass `-p sbf-app --test app_logic`

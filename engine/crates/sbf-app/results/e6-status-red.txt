@@ -1,0 +1,22 @@
+Running as unit: run-p358909-i13001473.scope; invocation ID: 8a2b050a71c24c76944eaf6509a5e966
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+error[E0425]: cannot find function `view_mode_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:249:25
+    |
+249 |     assert_eq!(sbf_app::view_mode_label(None, ""), "LIVE");
+    |                         ^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `view_mode_label` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:255:25
+    |
+255 |     assert_eq!(sbf_app::view_mode_label(Some(&timeline), "/tmp/take.sbftake"), "PLAYBACK take 0.00 s");
+    |                         ^^^^^^^^^^^^^^^ not found in `sbf_app`
+
+error[E0425]: cannot find function `export_status` in crate `sbf_app`
+   --> crates/sbf-app/tests/app_logic.rs:256:27
+    |
+256 |     let status = sbf_app::export_status(sbf_app::Format::Glb, sbf_export::ExportCounts { dots: 2, vertices: 48, triangles: 24, grid...
+    |                           ^^^^^^^^^^^^^ not found in `sbf_app`
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `sbf-app` (test "app_logic") due to 3 previous errors

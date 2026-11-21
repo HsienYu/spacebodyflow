@@ -184,6 +184,10 @@ fn version_one_take_still_loads_without_a_saved_center() {
     let loaded = Take::load(bytes.as_slice()).unwrap();
     assert_eq!(loaded.settings.room_to_volume_m, None);
     assert_eq!(loaded.steps.len(), 1);
+    let mut timeline = Timeline::new(loaded).unwrap();
+    let opened = timeline.lattice().positions().to_vec();
+    timeline.seek_step(0).unwrap();
+    assert_eq!(opened, timeline.lattice().positions());
 }
 
 #[test]
@@ -429,6 +433,80 @@ fn small_settings(mode: sbf_core::settings::SimMode) -> Settings {
     s.mode = mode;
     s.keyframe_interval_steps = 7;
     s
+}
+#[test]
+fn opening_take_restores_initial_frame_and_play_matches_seek() {
+    let mut engine = Engine::new(small_settings(sbf_core::settings::SimMode::Persist)).unwrap();
+    for n in 0..12 {
+        engine.step_synthetic(n as f32 / 60.0);
+    }
+    engine.start_recording().unwrap();
+    for n in 0..25 {
+        engine.step_synthetic(n as f32 / 60.0);
+    }
+    let take = engine.stop_recording().unwrap();
+    let mut opened = Timeline::new(take.clone()).unwrap();
+    let mut sought = Timeline::new(take).unwrap();
+    sought.seek_step(0).unwrap();
+    assert_eq!(
+        opened.lattice().positions(),
+        sought.lattice().positions(),
+        "open frame differs from seek(0)"
+    );
+    assert_eq!(opened.lattice().velocities(), sought.lattice().velocities());
+    opened.play();
+    for n in [1, 8, 15, 25] {
+        opened
+            .advance((n - opened.step_index()) as f64 / 60.0)
+            .unwrap();
+        sought.seek_step(n).unwrap();
+        assert_eq!(
+            opened.lattice().positions(),
+            sought.lattice().positions(),
+            "play differs at step {n}"
+        );
+        assert_eq!(opened.lattice().velocities(), sought.lattice().velocities());
+    }
+}
+
+#[test]
+fn recording_starts_at_rest_and_reset_preserves_settings() {
+    let mut settings = small_settings(sbf_core::settings::SimMode::Persist);
+    settings.room_to_volume_m = Some([0.1, 0.0, -0.1]);
+    let mut engine = Engine::new(settings.clone()).unwrap();
+    for n in 0..12 {
+        engine.step_synthetic(n as f32 / 60.0);
+    }
+    assert_ne!(engine.lattice().positions(), engine.lattice().rest());
+    engine.start_recording().unwrap();
+    assert_eq!(
+        engine.lattice().positions(),
+        engine.lattice().rest(),
+        "REC retained live displacement"
+    );
+    assert!(engine.lattice().velocities().iter().all(|v| *v == [0.0; 3]));
+    engine.step_with_pose(None).unwrap();
+    assert_eq!(engine.lattice().positions(), engine.lattice().rest());
+    assert!(engine.reset_dots().is_err());
+    let take = engine.stop_recording().unwrap();
+    assert!(
+        take.keyframes[0]
+            .dots
+            .iter()
+            .all(|d| d.velocity == [0.0; 3])
+    );
+    for n in 0..4 {
+        engine.step_synthetic(n as f32 / 60.0);
+    }
+    engine.reset_dots().unwrap();
+    assert_eq!(engine.lattice().positions(), engine.lattice().rest());
+    engine.step_with_pose(None).unwrap();
+    assert_eq!(
+        engine.lattice().positions(),
+        engine.lattice().rest(),
+        "stale live influencer moved reset dots"
+    );
+    assert_eq!(engine.settings(), &settings);
 }
 #[test]
 fn record_seek_and_timeline_are_exact_in_both_modes() {
