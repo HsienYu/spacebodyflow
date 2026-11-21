@@ -1,0 +1,13 @@
+Running as unit: run-p511195-i13097406.scope; invocation ID: 8ac178d34d2d440c8bd66981c1cfe9a4
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+error[E0432]: unresolved import `sbf_export::fluid::flow_line_mesh`
+ --> crates/sbf-export/tests/trail_e7.rs:1:25
+  |
+1 | use sbf_export::fluid::{flow_line_mesh, write_fluid_stl, write_fluid_ply, write_fluid_glb};
+  |                         ^^^^^^^^^^^^^^ no `flow_line_mesh` in `fluid`
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-export` (test "trail_e7") due to 1 previous error

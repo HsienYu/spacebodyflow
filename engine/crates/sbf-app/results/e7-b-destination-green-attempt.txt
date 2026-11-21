@@ -1,0 +1,14 @@
+Running as unit: run-p529494-i13149343.scope; invocation ID: 810b6403b3ab489491b4d15c034c53d6
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.23s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-946cb4e5ef32166a)
+
+running 5 tests
+test trail_markers_keys_and_naming_respect_focus_and_order ... ok
+test trail_range_rejects_empty_reversed_and_outside_take ... ok
+test trail_destinations_follow_style_format_and_collision_rules ... ok
+test trail_replay_matches_seek_bitwise_without_changing_playhead ... ok
+test trail_builds_two_styles_and_cancel_leaves_no_partial_file ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.31s
+

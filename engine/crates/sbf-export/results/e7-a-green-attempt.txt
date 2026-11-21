@@ -1,0 +1,51 @@
+Running as unit: run-p487577-i13101558.scope; invocation ID: dc30d87aa954476f91cfa1d7debc8be7
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+warning: unused return value of `array::<impl [T; N]>::map` that must be used
+  --> crates/sbf-export/src/fluid.rs:74:9
+   |
+74 |         [x, y, z].map(|_| 0.0); // replaced below for stable axis arithmetic
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(unused_must_use)]` (part of `#[warn(unused)]`) on by default
+help: use `let _ = ...` to ignore the resulting value
+   |
+74 |         let _ = [x, y, z].map(|_| 0.0); // replaced below for stable axis arithmetic
+   |         +++++++
+
+warning: `sbf-export` (lib) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.65s
+     Running tests/fluid_e7.rs (target/debug/deps/fluid_e7-5de7468279a7d04e)
+
+running 4 tests
+test fluid_formats_share_the_mesh_and_keep_units ... FAILED
+test fluid_options_reject_hostile_values_before_allocation ... ok
+test fluid_single_dot_is_closed_near_analytic_iso_sphere ... FAILED
+test fluid_smoothness_merges_close_dots_and_remove_small_pieces_drops_islands ... FAILED
+
+failures:
+
+---- fluid_formats_share_the_mesh_and_keep_units stdout ----
+
+thread 'fluid_formats_share_the_mesh_and_keep_units' (487783) panicked at crates/sbf-export/tests/fluid_e7.rs:63:86:
+called `Result::unwrap()` on an `Err` value: InvalidOption("detail must be from 0.1 to 1 lattice spacing")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- fluid_single_dot_is_closed_near_analytic_iso_sphere stdout ----
+
+thread 'fluid_single_dot_is_closed_near_analytic_iso_sphere' (487785) panicked at crates/sbf-export/tests/fluid_e7.rs:36:86:
+called `Result::unwrap()` on an `Err` value: InvalidOption("detail must be from 0.1 to 1 lattice spacing")
+
+---- fluid_smoothness_merges_close_dots_and_remove_small_pieces_drops_islands stdout ----
+
+thread 'fluid_smoothness_merges_close_dots_and_remove_small_pieces_drops_islands' (487786) panicked at crates/sbf-export/tests/fluid_e7.rs:47:98:
+called `Result::unwrap()` on an `Err` value: InvalidOption("detail must be from 0.1 to 1 lattice spacing")
+
+
+failures:
+    fluid_formats_share_the_mesh_and_keep_units
+    fluid_single_dot_is_closed_near_analytic_iso_sphere
+    fluid_smoothness_merges_close_dots_and_remove_small_pieces_drops_islands
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-export --test fluid_e7`

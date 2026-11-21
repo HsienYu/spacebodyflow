@@ -1,0 +1,19 @@
+Running as unit: run-p511194-i13128678.scope; invocation ID: 996b0364836c4e159aa996de4ec16f83
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+error[E0432]: unresolved imports `sbf_app::TrailRange`, `sbf_app::TrailMarkers`, `sbf_app::RangeAction`, `sbf_app::range_key_action`, `sbf_app::replay_sampled`, `sbf_app::trail_default_path`
+ --> crates/sbf-app/tests/trail_e7.rs:1:15
+  |
+1 | use sbf_app::{TrailRange, TrailMarkers, RangeAction, range_key_action, replay_sampled, trail_default_path};
+  |               ^^^^^^^^^^  ^^^^^^^^^^^^  ^^^^^^^^^^^  ^^^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^ no `trail_default_path` in the root
+  |               |           |             |            |                 |
+  |               |           |             |            |                 no `replay_sampled` in the root
+  |               |           |             |            no `range_key_action` in the root
+  |               |           |             no `RangeAction` in the root
+  |               |           no `TrailMarkers` in the root
+  |               no `TrailRange` in the root
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "trail_e7") due to 1 previous error

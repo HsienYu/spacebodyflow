@@ -1,0 +1,5 @@
+Running as unit: run-p496976-i13112526.scope; invocation ID: 9c9423ab27714aae87f134c11cf4f66d
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/fluid-smoothness-0.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/fluid-smoothness-default.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/fluid-smoothness-1.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked

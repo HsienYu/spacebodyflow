@@ -1,0 +1,11 @@
+Running as unit: run-p491668-i12942804.scope; invocation ID: 98324665eabd4ffd84f0c32b0b47d3a5
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.79s
+     Running tests/fluid_e7.rs (target/debug/deps/fluid_e7-83dffaa72d693b87)
+
+running 2 tests
+test preview_queue_debounces_and_discards_cancelled_results ... ok
+test fluid_export_formats_write_faces_and_keep_extensions ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+

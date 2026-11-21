@@ -1,0 +1,24 @@
+Running as unit: run-p614102-i13230811.scope; invocation ID: 8d80304f047a4918a4022cb7e88bc2a7
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.40s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-946cb4e5ef32166a)
+
+running 1 test
+test flow_line_selection_respects_displaced_only_threshold ... FAILED
+
+failures:
+
+---- flow_line_selection_respects_displaced_only_threshold stdout ----
+
+thread 'flow_line_selection_respects_displaced_only_threshold' (614210) panicked at crates/sbf-app/tests/trail_e7.rs:155:5:
+assertion failed: trail_mesh(&take, range, Selection::Displaced { threshold_m: Some(10.0) },
+        FluidOptions::default(), options, None, &AtomicUsize::new(0)).is_err()
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    flow_line_selection_respects_displaced_only_threshold
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 7 filtered out; finished in 2.15s
+
+error: test failed, to rerun pass `-p sbf-app --test trail_e7`

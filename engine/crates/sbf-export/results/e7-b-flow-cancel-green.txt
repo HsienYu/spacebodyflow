@@ -1,0 +1,13 @@
+Running as unit: run-p637377-i13123361.scope; invocation ID: f79f9ed9a9884d1984075feddb776452
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.36s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-71d0ba0cfebaedb5)
+
+running 4 tests
+test flow_tubes_reject_hostile_options ... ok
+test flow_tubes_observe_cancel_during_build ... ok
+test flow_tubes_skip_stationary_sample_segments_without_degenerate_output ... ok
+test flow_tubes_are_closed_capped_and_capped_in_count ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+

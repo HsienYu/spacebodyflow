@@ -4,11 +4,21 @@ use sbf_core::{
     pose::Space,
     settings::{PlacementMode, Settings},
 };
+use sbf_export::fluid::{
+    FluidMesh, FluidOptions, flow_line_mesh_with_cancel, fluid_mesh, fluid_mesh_with_cancel,
+    write_fluid_glb, write_fluid_ply, write_fluid_stl,
+};
 use sbf_export::{CubeOptions, ExportCounts, Selection, Snapshot, SurfaceOptions, SurfaceStyle};
+use std::collections::HashSet;
 use std::{
     fs::{self, OpenOptions},
-    io::Cursor,
+    io::{self, Cursor, Write},
     path::{Component, Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
 };
 
 pub mod calibration;
@@ -402,20 +412,35 @@ pub enum Format {
     Glb,
     StlCubes,
     StlSurface,
+    FluidStl,
+    FluidPly,
+    FluidGlb,
+    TrailStl,
+    TrailPly,
+    TrailGlb,
 }
 impl Format {
+    pub fn is_trail(self) -> bool {
+        matches!(self, Self::TrailStl | Self::TrailPly | Self::TrailGlb)
+    }
     pub fn label(self) -> &'static str {
         match self {
             Self::Ply => "ply",
             Self::Glb => "glb",
             Self::StlCubes => "stl-cubes",
             Self::StlSurface => "stl-surface",
+            Self::FluidStl => "fluid-stl",
+            Self::FluidPly => "fluid-ply",
+            Self::FluidGlb => "fluid-glb",
+            Self::TrailStl => "trail-stl",
+            Self::TrailPly => "trail-ply",
+            Self::TrailGlb => "trail-glb",
         }
     }
     pub fn extension(self) -> &'static str {
         match self {
-            Self::Ply => "ply",
-            Self::Glb => "glb",
+            Self::Ply | Self::FluidPly | Self::TrailPly => "ply",
+            Self::Glb | Self::FluidGlb | Self::TrailGlb => "glb",
             _ => "stl",
         }
     }
@@ -430,6 +455,7 @@ pub struct ExportOptions {
     pub iso_level: f32,
     pub blocky: bool,
     pub geometry: Geometry,
+    pub fluid: FluidOptions,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Geometry {
@@ -448,6 +474,7 @@ impl Default for ExportOptions {
             iso_level: 0.0,
             blocky: false,
             geometry: Geometry::Cubes,
+            fluid: FluidOptions::default(),
         }
     }
 }
@@ -536,6 +563,542 @@ pub fn export_status(format: Format, counts: ExportCounts, size: u64, path: &Pat
         path.display()
     )
 }
+
+type PreviewBuild = Box<dyn FnOnce(&AtomicBool) -> Result<FluidMesh, String> + Send>;
+struct PendingPreview {
+    ready_ms: u64,
+    job: PreviewBuild,
+}
+struct ActivePreview {
+    cancel: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<FluidMesh, String>>,
+}
+/// Debounced background mesh generation. Stale workers are cancelled and their
+/// result channels dropped, so only the latest request can become visible.
+#[derive(Default)]
+pub struct PreviewQueue {
+    key: Option<u64>,
+    generation: u64,
+    pending: Option<PendingPreview>,
+    active: Option<ActivePreview>,
+    mesh: Option<FluidMesh>,
+    error: Option<String>,
+}
+impl PreviewQueue {
+    pub fn key(&self) -> Option<u64> {
+        self.key
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn mesh(&self) -> Option<&FluidMesh> {
+        self.mesh.as_ref()
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    pub fn is_busy(&self) -> bool {
+        self.pending.is_some() || self.active.is_some()
+    }
+    pub fn show_ready(&mut self, key: u64, mesh: FluidMesh) {
+        if let Some(active) = self.active.take() {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+        self.pending = None;
+        self.key = Some(key);
+        self.generation = self.generation.wrapping_add(1);
+        self.mesh = Some(mesh);
+        self.error = None;
+    }
+    pub fn clear(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+        self.pending = None;
+        self.key = None;
+        self.mesh = None;
+        self.error = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+    pub fn request(
+        &mut self,
+        key: u64,
+        now_ms: u64,
+        job: impl FnOnce(&AtomicBool) -> Result<FluidMesh, String> + Send + 'static,
+    ) {
+        if self.key == Some(key) {
+            return;
+        }
+        if let Some(active) = self.active.take() {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+        self.key = Some(key);
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = Some(PendingPreview {
+            ready_ms: now_ms.saturating_add(150),
+            job: Box::new(job),
+        });
+        self.mesh = None;
+        self.error = None;
+    }
+    pub fn poll(&mut self, now_ms: u64) {
+        if let Some(active) = &self.active {
+            match active.result.try_recv() {
+                Ok(Ok(mesh)) => {
+                    self.mesh = Some(mesh);
+                    self.active = None;
+                }
+                Ok(Err(e)) => {
+                    self.error = Some(e);
+                    self.active = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some("Preview worker disconnected".into());
+                    self.active = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.pending.as_ref().is_some_and(|p| now_ms >= p.ready_ms) {
+            let pending = self.pending.take().unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let worker_cancel = cancel.clone();
+            let (tx, result) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send((pending.job)(&worker_cancel));
+            });
+            self.active = Some(ActivePreview { cancel, result });
+        }
+    }
+}
+impl Drop for PreviewQueue {
+    fn drop(&mut self) {
+        if let Some(active) = &self.active {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrailRange {
+    pub in_step: usize,
+    pub out_step: usize,
+}
+impl TrailRange {
+    pub fn new(in_step: usize, out_step: usize, take_steps: usize) -> Result<Self, String> {
+        if take_steps == 0 {
+            return Err("Cannot set a range on an empty take".into());
+        }
+        if out_step > take_steps || in_step > take_steps {
+            return Err("Range is outside the take".into());
+        }
+        if in_step >= out_step {
+            return Err("Set In before Out".into());
+        }
+        Ok(Self { in_step, out_step })
+    }
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TrailMarkers {
+    pub in_step: Option<usize>,
+    pub out_step: Option<usize>,
+}
+impl TrailMarkers {
+    pub fn set_in(&mut self, step: usize, max: usize) -> Result<(), String> {
+        let step = step.min(max);
+        if self.out_step.is_some_and(|out| step >= out.min(max)) {
+            return Err("Set In before Out".into());
+        }
+        self.in_step = Some(step);
+        Ok(())
+    }
+    pub fn set_out(&mut self, step: usize, max: usize) -> Result<(), String> {
+        let step = step.min(max);
+        if self.in_step.is_some_and(|start| start.min(max) >= step) {
+            return Err("Set Out after In".into());
+        }
+        self.out_step = Some(step);
+        Ok(())
+    }
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+    pub fn range(&self, max: usize) -> Result<TrailRange, String> {
+        TrailRange::new(
+            self.in_step.ok_or("Set In first")?.min(max),
+            self.out_step.ok_or("Set Out first")?.min(max),
+            max,
+        )
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeAction {
+    SetIn,
+    SetOut,
+}
+pub fn range_key_action(key: char, text_focused: bool) -> Option<RangeAction> {
+    if text_focused {
+        return None;
+    }
+    match key.to_ascii_lowercase() {
+        'i' => Some(RangeAction::SetIn),
+        'o' => Some(RangeAction::SetOut),
+        _ => None,
+    }
+}
+pub fn trail_default_path(
+    dir: &Path,
+    take_name: &str,
+    in_step: usize,
+    out_step: usize,
+    style: &str,
+    extension: &str,
+) -> PathBuf {
+    let safe: String = take_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    dir.join(format!(
+        "{}-{:.3}-{:.3}-trail-{}.{}",
+        if safe.is_empty() { "take" } else { &safe },
+        in_step as f64 / 60.0,
+        out_step as f64 / 60.0,
+        style,
+        extension
+    ))
+}
+pub fn replay_sampled(
+    take: &Take,
+    range: TrailRange,
+    every: usize,
+    cancel: Option<&AtomicBool>,
+    mut visit: impl FnMut(usize, &Lattice) -> Result<(), String>,
+) -> Result<(), String> {
+    TrailRange::new(range.in_step, range.out_step, take.steps.len())?;
+    if every == 0 || every > 600 {
+        return Err("Sampling must be from 1 to 600 steps".into());
+    }
+    let mut replay = Timeline::new(take.clone())?;
+    let mut step = range.in_step;
+    loop {
+        if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err("Export cancelled".into());
+        }
+        replay.seek_step(step)?;
+        visit(step, replay.lattice())?;
+        if step == range.out_step {
+            break;
+        }
+        step = step.saturating_add(every).min(range.out_step);
+    }
+    Ok(())
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrailStyle {
+    SweptVolume,
+    FlowLines,
+}
+impl TrailStyle {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SweptVolume => "swept",
+            Self::FlowLines => "flow-lines",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug)]
+pub struct TrailOptions {
+    pub style: TrailStyle,
+    pub sample_every_steps: usize,
+    pub tube_radius_m: f32,
+    pub path_threshold_m: f32,
+    pub max_paths: usize,
+}
+impl Default for TrailOptions {
+    fn default() -> Self {
+        Self {
+            style: TrailStyle::SweptVolume,
+            sample_every_steps: 30,
+            tube_radius_m: 0.025,
+            path_threshold_m: 0.05,
+            max_paths: 300,
+        }
+    }
+}
+impl TrailOptions {
+    pub fn validate(self) -> Result<(), String> {
+        if self.sample_every_steps == 0 || self.sample_every_steps > 600 {
+            return Err("Sampling must be from 1 to 600 steps".into());
+        }
+        if !self.tube_radius_m.is_finite() || !(0.0001..=1.0).contains(&self.tube_radius_m) {
+            return Err("Tube radius must be from 0.0001 to 1 metre".into());
+        }
+        if !self.path_threshold_m.is_finite() || !(0.0..=1000.0).contains(&self.path_threshold_m) {
+            return Err("Path threshold must be from 0 to 1000 metres".into());
+        }
+        if self.max_paths == 0 || self.max_paths > 5000 {
+            return Err("Path cap must be from 1 to 5000".into());
+        }
+        Ok(())
+    }
+}
+pub struct TrailBuild {
+    pub mesh: FluidMesh,
+    pub samples: usize,
+    pub dropped: usize,
+}
+pub fn trail_mesh(
+    take: &Take,
+    range: TrailRange,
+    selection: Selection,
+    fluid: FluidOptions,
+    options: TrailOptions,
+    cancel: Option<&AtomicBool>,
+    progress: &AtomicUsize,
+) -> Result<TrailBuild, String> {
+    options.validate()?;
+    TrailRange::new(range.in_step, range.out_step, take.steps.len())?;
+    let threshold = match selection {
+        Selection::All => None,
+        Selection::Displaced { threshold_m } => {
+            let value = threshold_m.unwrap_or(take.settings.spacing_m * 0.1);
+            if !value.is_finite() || value < 0.0 {
+                return Err("Selection threshold must be finite and nonnegative".into());
+            }
+            Some(value * value)
+        }
+    };
+    let mut samples = 0usize;
+    let mut points = Vec::new();
+    let mut seen = HashSet::new();
+    let mut range_start_positions = None::<Vec<[f32; 3]>>;
+    let mut frames = Vec::<Vec<[f32; 3]>>::new();
+    let quant = take.settings.spacing_m * 0.5;
+    replay_sampled(
+        take,
+        range,
+        options.sample_every_steps,
+        cancel,
+        |step, lattice| {
+            samples += 1;
+            progress.store(
+                ((step - range.in_step) * 1000 / (range.out_step - range.in_step)).min(1000),
+                Ordering::Relaxed,
+            );
+            match options.style {
+                TrailStyle::SweptVolume => {
+                    if range_start_positions.is_none() {
+                        range_start_positions = Some(lattice.positions().to_vec());
+                        return Ok(());
+                    }
+                    let start_positions = range_start_positions.as_ref().unwrap();
+                    for (start, pos) in start_positions.iter().zip(lattice.positions()) {
+                        let movement_sq = (0..3)
+                            .map(|axis| (pos[axis] - start[axis]).powi(2))
+                            .sum::<f32>();
+                        if movement_sq <= threshold.unwrap_or(0.0) {
+                            continue;
+                        }
+                        let key = pos.map(|value| (value / quant).round() as i32);
+                        if seen.insert(key) {
+                            if points.len() >= 2_000_000 {
+                                return Err(
+                                    "Trail exceeds 2 million field points; increase Sampling"
+                                        .into(),
+                                );
+                            }
+                            points.push(*pos);
+                        }
+                    }
+                    if points.len() > 2_000_000 {
+                        return Err(
+                            "Trail exceeds 2 million field points; increase Sampling".into()
+                        );
+                    }
+                }
+                TrailStyle::FlowLines => {
+                    if frames
+                        .len()
+                        .saturating_add(1)
+                        .saturating_mul(lattice.positions().len())
+                        > 8_000_000
+                    {
+                        return Err(
+                            "Trail exceeds 8 million sampled dot positions; increase Sampling"
+                                .into(),
+                        );
+                    }
+                    frames.push(lattice.positions().to_vec());
+                }
+            }
+            Ok(())
+        },
+    )?;
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err("Export cancelled".into());
+    }
+    let (mesh, dropped) = match options.style {
+        TrailStyle::SweptVolume => {
+            let snapshot = Snapshot {
+                volume_size_m: take.settings.volume_size_m,
+                spacing_m: take.settings.spacing_m,
+                rest: points.clone(),
+                position: points,
+                velocity: vec![[0.0; 3]; seen.len()],
+            };
+            (
+                fluid_mesh_with_cancel(&snapshot, Selection::All, fluid, cancel)
+                    .map_err(|e| e.to_string())?,
+                0,
+            )
+        }
+        TrailStyle::FlowLines => {
+            let count = frames.first().map_or(0, Vec::len);
+            let rest = if threshold.is_some() {
+                Some(Lattice::new(&take.settings)?.rest().to_vec())
+            } else {
+                None
+            };
+            let mut eligible = Vec::new();
+            for index in 0..count {
+                if let (Some(limit), Some(rest)) = (threshold, &rest) {
+                    if frames.iter().all(|frame| {
+                        (0..3)
+                            .map(|axis| (frame[index][axis] - rest[index][axis]).powi(2))
+                            .sum::<f32>()
+                            <= limit
+                    }) {
+                        continue;
+                    }
+                }
+                let length: f64 = frames
+                    .windows(2)
+                    .map(|pair| {
+                        let a = pair[0][index];
+                        let b = pair[1][index];
+                        (0..3)
+                            .map(|axis| ((a[axis] - b[axis]) as f64).powi(2))
+                            .sum::<f64>()
+                            .sqrt()
+                    })
+                    .sum();
+                if length > options.path_threshold_m as f64 {
+                    eligible.push((index, length));
+                }
+            }
+            eligible.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let dropped = eligible.len().saturating_sub(options.max_paths);
+            eligible.truncate(options.max_paths);
+            let paths: Vec<Vec<[f32; 3]>> = eligible
+                .iter()
+                .map(|(index, _)| frames.iter().map(|frame| frame[*index]).collect())
+                .collect();
+            let built = flow_line_mesh_with_cancel(
+                &paths,
+                options.tube_radius_m,
+                options.path_threshold_m,
+                options.max_paths,
+                cancel,
+            )
+            .map_err(|e| e.to_string())?;
+            (built.mesh, dropped + built.dropped)
+        }
+    };
+    progress.store(1000, Ordering::Relaxed);
+    Ok(TrailBuild {
+        mesh,
+        samples,
+        dropped,
+    })
+}
+pub fn export_trail_to_path(
+    take: &Take,
+    range: TrailRange,
+    selection: Selection,
+    fluid: FluidOptions,
+    options: TrailOptions,
+    format: &str,
+    path: &Path,
+    cancel: Option<&AtomicBool>,
+    progress: &AtomicUsize,
+) -> Result<(TrailBuild, ExportCounts, u64), String> {
+    let built = trail_mesh(take, range, selection, fluid, options, cancel, progress)?;
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        return Err("Export cancelled".into());
+    }
+    if !matches!(format, "stl" | "ply" | "glb") {
+        return Err("Trail format must be stl, ply, or glb".into());
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut writer = CancelWriter {
+        file: &mut file,
+        cancel,
+    };
+    let result = match format {
+        "stl" => write_fluid_stl(&built.mesh, &mut writer),
+        "ply" => write_fluid_ply(&built.mesh, &mut writer),
+        "glb" => write_fluid_glb(&built.mesh, &mut writer),
+        _ => unreachable!(),
+    }
+    .map_err(|e| e.to_string());
+    drop(writer);
+    if cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err("Export cancelled".into());
+    }
+    match result {
+        Ok(counts) => match file.metadata() {
+            Ok(meta) => Ok((built, counts, meta.len())),
+            Err(e) => {
+                let _ = fs::remove_file(path);
+                Err(e.to_string())
+            }
+        },
+        Err(e) => {
+            let _ = fs::remove_file(path);
+            Err(e)
+        }
+    }
+}
+struct CancelWriter<'a> {
+    file: &'a mut std::fs::File,
+    cancel: Option<&'a AtomicBool>,
+}
+impl Write for CancelWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.cancel.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+            return Err(io::Error::new(io::ErrorKind::Other, "Export cancelled"));
+        }
+        self.file.write(buf)
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
+}
+#[cfg(test)]
+mod cancel_writer_tests {
+    use super::*;
+    #[test]
+    fn cancelled_writer_returns_from_write_all() {
+        let path =
+            std::env::temp_dir().join(format!("sbf-e7-cancel-writer-{}", std::process::id()));
+        let mut file = std::fs::File::create(&path).unwrap();
+        let flag = AtomicBool::new(true);
+        let mut writer = CancelWriter {
+            file: &mut file,
+            cancel: Some(&flag),
+        };
+        assert!(writer.write_all(b"sample").is_err());
+        drop(writer);
+        drop(file);
+        std::fs::remove_file(path).unwrap();
+    }
+}
 #[derive(Default)]
 pub struct ExportDestination {
     shown: String,
@@ -566,6 +1129,35 @@ impl ExportDestination {
         seconds: f64,
         format: Format,
     ) -> Result<PathBuf, String> {
+        self.resolve_path(dir, default_export_path(dir, name, seconds, format), format)
+    }
+    pub fn resolve_trail(
+        &self,
+        dir: &Path,
+        take_name: &str,
+        range: TrailRange,
+        style: TrailStyle,
+        format: Format,
+    ) -> Result<PathBuf, String> {
+        self.resolve_path(
+            dir,
+            trail_default_path(
+                dir,
+                take_name,
+                range.in_step,
+                range.out_step,
+                style.label(),
+                format.extension(),
+            ),
+            format,
+        )
+    }
+    fn resolve_path(
+        &self,
+        dir: &Path,
+        default: PathBuf,
+        format: Format,
+    ) -> Result<PathBuf, String> {
         let mut path = if let Some(input) = &self.typed {
             let raw = PathBuf::from(input);
             if raw.components().any(|c| c == Component::ParentDir) {
@@ -580,7 +1172,7 @@ impl ExportDestination {
                 dir.join(raw)
             }
         } else {
-            default_export_path(dir, name, seconds, format)
+            default
         };
         let wanted = format.extension();
         let ext = path
@@ -687,6 +1279,17 @@ pub fn export_to_path(
             },
             &mut f,
         ),
+        Format::FluidStl | Format::FluidPly | Format::FluidGlb => {
+            fluid_mesh(s, o.selection(), o.fluid).and_then(|mesh| match o.format {
+                Format::FluidStl => write_fluid_stl(&mesh, &mut f),
+                Format::FluidPly => write_fluid_ply(&mesh, &mut f),
+                Format::FluidGlb => write_fluid_glb(&mesh, &mut f),
+                _ => unreachable!(),
+            })
+        }
+        Format::TrailStl | Format::TrailPly | Format::TrailGlb => {
+            return Err("Motion trail requires a Playback range".into());
+        }
     };
     match result {
         Ok(counts) => {

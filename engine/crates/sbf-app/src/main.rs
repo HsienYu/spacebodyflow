@@ -1,31 +1,38 @@
 mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
-    AppState, ExportDestination, ExportOptions, Format, Geometry, Shuttle, TakeEntry,
-    TransportAction, TransportKey, ViewGesture,
+    AppState, ExportDestination, ExportOptions, Format, Geometry, PreviewQueue, RangeAction,
+    Shuttle, TakeEntry, TrailMarkers, TrailOptions, TrailStyle, TransportAction, TransportKey,
+    ViewGesture,
     calibration::{
         CalibrationResult, Click, ClickSession, Frame, MarksTable, PreviewPhase, PreviewSession,
         apply_preview_zoom, parse_results,
     },
     center::{CenterPhase, CenterSampler},
-    dancer_position_label, draw_view_controls, export_status, export_to_path, input_space_label,
-    key_action, list_takes, load_settings, packet_age_label, save_settings,
+    dancer_position_label, draw_view_controls, export_status, export_to_path, export_trail_to_path,
+    input_space_label, key_action, list_takes, load_settings, packet_age_label, range_key_action,
+    save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
     storage::{
         DataStore, external_open_command, import_old_takes, list_all_takes, migrate_settings,
     },
-    take_label, view_mode_label,
+    take_label, trail_mesh, view_mode_label,
 };
 use sbf_core::{
     pose::{Joint, Packet, Space, UdpPoseReceiver},
     settings::{FIXED_DT, PlacementMode, Settings, SimMode},
 };
+use std::hash::{Hash, Hasher};
 use std::os::unix::process::CommandExt;
 use std::{
     fs,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use winit::{
@@ -47,11 +54,20 @@ fn main() -> Result<(), String> {
     if args.len() == 3 && args[1] == "--screenshot-e5" {
         return screenshots_e5(PathBuf::from(&args[2]));
     }
+    if args.len() == 3 && args[1] == "--screenshot-e7" {
+        return screenshots_e7(PathBuf::from(&args[2]));
+    }
     let mut cam_a = None;
     let mut cam_b = None;
     let mut spacing = None;
+    let mut preview_fluid = false;
     let mut i = 1;
     while i < args.len() {
+        if args[i] == "--preview-fluid" {
+            preview_fluid = true;
+            i += 1;
+            continue;
+        }
         if i + 1 >= args.len() {
             return Err(format!("{} needs a value", args[i]));
         }
@@ -88,6 +104,10 @@ fn main() -> Result<(), String> {
     }
     let state = AppState::new(settings)?;
     let mut app = App::new(state, storage);
+    if preview_fluid {
+        app.export_options.format = Format::FluidStl;
+        app.preview_shape = true;
+    }
     if let (Some(a), Some(b)) = (cam_a, cam_b) {
         app.selected_a = a;
         app.selected_b = b;
@@ -374,6 +394,15 @@ fn screenshot_app(
     path: &std::path::Path,
     expand: &str,
 ) -> Result<(), String> {
+    screenshot_app_with_dots(renderer, app, path, expand, true)
+}
+fn screenshot_app_with_dots(
+    renderer: &mut Renderer,
+    app: &mut App,
+    path: &std::path::Path,
+    expand: &str,
+    show_dots: bool,
+) -> Result<(), String> {
     let ctx = egui::Context::default();
     if let Some(calibration) = &mut app.calibration {
         calibration.poll(&ctx);
@@ -391,7 +420,7 @@ fn screenshot_app(
                 .min_size(150.0)
                 .show(ui, |ui| app.transport_bar(ui, Instant::now()));
             egui::Panel::left("controls")
-                .default_size(280.0)
+                .default_size(340.0)
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical()
                         .show(ui, |ui| app.panels(ui, Instant::now(), Some(expand)));
@@ -425,7 +454,15 @@ fn screenshot_app(
             app.state.engine.settings(),
         )
     };
-    let dots = render::dots(lat);
+    let dots = if show_dots {
+        render::dots(lat)
+    } else {
+        vec![render::Dot {
+            rest: [1000.0, 1000.0, 1000.0, 0.0],
+            pos: [1000.0, 1000.0, 1000.0, 0.0],
+            vel: [0.0; 4],
+        }]
+    };
     let visible_caps = if app.show_dancer { caps } else { &[] };
     renderer.screenshot(
         path,
@@ -492,7 +529,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         &mut renderer,
         &mut recording_app,
         &dir.join("recording.png"),
-        "Display",
+        "Export",
     )?;
     recording_app.receiver = None;
     let mut state = recording_app.state;
@@ -735,6 +772,193 @@ fn screenshots_e5(dir: PathBuf) -> Result<(), String> {
     )?;
     Ok(())
 }
+fn screenshots_e7(dir: PathBuf) -> Result<(), String> {
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    let storage = DataStore::open(dir.join("data"), dir.join("config.json"), false)?;
+    let oracle = std::env::var_os("SBF_E7_TAKE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| {
+                PathBuf::from(home)
+                    .join(".local/share/spacebodyflow-oracle/20261121T135506-371616000Z.sbftake")
+            })
+        });
+    let mut state = AppState::new(Settings::default())?;
+    if let Some(path) = oracle.filter(|p| p.exists()) {
+        state.open_take_bytes(&fs::read(&path).map_err(|e| e.to_string())?)?;
+        state.timeline.as_mut().unwrap().seek_seconds(2.0)?;
+    } else {
+        let mut settings = Settings::default();
+        settings.spacing_m = 0.2;
+        state = AppState::new(settings)?;
+        state.engine.start_recording()?;
+        for _ in 0..250 {
+            state
+                .engine
+                .step_synthetic(state.engine.step_index() as f32 * FIXED_DT);
+        }
+        let take = state.engine.stop_recording()?;
+        state.timeline = Some(sbf_core::Timeline::new(take)?);
+        state.timeline.as_mut().unwrap().seek_seconds(2.0)?;
+    }
+    let dots = render::dots(
+        state
+            .timeline
+            .as_ref()
+            .map(|t| t.lattice())
+            .unwrap_or(state.engine.lattice()),
+    );
+    let mut renderer = pollster::block_on(Renderer::new(1280, 800, &dots, None))?;
+    let mut app = App::new(state, storage);
+    app.receiver = None;
+    app.preview_shape = true;
+    app.export_options.format = Format::FluidStl;
+    app.selected_take = "sample take".into();
+    app.camera.distance = 9.0;
+    for (smoothness, name) in [
+        (0.0, "fluid-smoothness-0.png"),
+        (0.65, "fluid-smoothness-default.png"),
+        (1.0, "fluid-smoothness-1.png"),
+    ] {
+        app.export_options.fluid.smoothness = smoothness;
+        let mesh = sbf_export::fluid::fluid_mesh(
+            &app.state.snapshot(),
+            app.export_options.selection(),
+            app.export_options.fluid,
+        )
+        .map_err(|e| e.to_string())?;
+        app.preview
+            .show_ready(smoothness.to_bits() as u64 + 1, mesh);
+        renderer.set_preview_mesh(app.preview.generation(), app.preview.mesh());
+        app.status = format!(
+            "Fluid surface | Smoothness {smoothness:.2} | {} triangles",
+            app.preview.mesh().unwrap().triangles.len()
+        );
+        screenshot_app(&mut renderer, &mut app, &dir.join(name), "Export")?;
+    }
+    let max = app.state.timeline.as_ref().unwrap().take().steps.len();
+    let range = sbf_app::TrailRange::new(30.min(max - 1), 210.min(max), max)?;
+    app.trail_markers.set_in(range.in_step, max)?;
+    app.trail_markers.set_out(range.out_step, max)?;
+    app.export_options.format = Format::TrailStl;
+    app.preview_shape = false;
+    app.preview.clear();
+    renderer.set_preview_mesh(0, None);
+    app.status = "Motion trail range: In 0.50 s, Out 3.50 s".into();
+    screenshot_app(
+        &mut renderer,
+        &mut app,
+        &dir.join("trail-range.png"),
+        "Export",
+    )?;
+    for (style, name, generation) in [
+        (TrailStyle::SweptVolume, "trail-swept-preview.png", 500),
+        (TrailStyle::FlowLines, "trail-flow-lines-preview.png", 600),
+    ] {
+        app.trail_options.style = style;
+        app.preview_shape = true;
+        let progress = AtomicUsize::new(0);
+        let built = trail_mesh(
+            app.state.timeline.as_ref().unwrap().take(),
+            range,
+            app.export_options.selection(),
+            app.export_options.fluid,
+            app.trail_options,
+            None,
+            &progress,
+        )?;
+        app.preview.show_ready(generation, built.mesh);
+        renderer.set_preview_mesh(app.preview.generation(), app.preview.mesh());
+        app.preview_dropped.store(built.dropped, Ordering::Relaxed);
+        app.status = format!(
+            "Motion trail {} | {} triangles | {} paths dropped",
+            style.label(),
+            app.preview.mesh().unwrap().triangles.len(),
+            built.dropped
+        );
+        screenshot_app(&mut renderer, &mut app, &dir.join(name), "Export")?;
+    }
+    app.trail_options.style = TrailStyle::FlowLines;
+    app.trail_options.max_paths = 3;
+    app.preview_dropped.store(0, Ordering::Relaxed);
+    let take = app.state.timeline.as_ref().unwrap().take();
+    let mut frames = Vec::new();
+    sbf_app::replay_sampled(
+        take,
+        range,
+        app.trail_options.sample_every_steps,
+        None,
+        |_, lattice| {
+            frames.push(lattice.positions().to_vec());
+            Ok(())
+        },
+    )?;
+    let distance = |a: [f32; 3], b: [f32; 3]| -> f32 {
+        (0..3)
+            .map(|axis| (a[axis] - b[axis]).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+    let mut curved = Vec::new();
+    for index in 0..frames[0].len() {
+        let path: Vec<_> = frames.iter().map(|frame| frame[index]).collect();
+        let length: f32 = path.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
+        if length > 0.4 {
+            curved.push((index, length - distance(path[0], *path.last().unwrap())));
+        }
+    }
+    curved.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let paths: Vec<_> = curved
+        .iter()
+        .take(3)
+        .map(|(index, _)| frames.iter().map(|frame| frame[*index]).collect::<Vec<_>>())
+        .collect();
+    let closeup = sbf_export::fluid::flow_line_mesh(
+        &paths,
+        app.trail_options.tube_radius_m,
+        app.trail_options.path_threshold_m,
+        paths.len(),
+    )
+    .map_err(|e| e.to_string())?;
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for point in closeup
+        .mesh
+        .triangles
+        .iter()
+        .flat_map(|triangle| triangle.iter())
+    {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(point[axis]);
+            hi[axis] = hi[axis].max(point[axis]);
+        }
+    }
+    let volume = app
+        .state
+        .timeline
+        .as_ref()
+        .unwrap()
+        .take()
+        .settings
+        .volume_size_m;
+    app.camera.pan = std::array::from_fn(|axis| (lo[axis] + hi[axis] - volume[axis]) * 0.5);
+    app.camera.distance = 1.7;
+    app.preview.show_ready(700, closeup.mesh);
+    renderer.set_preview_mesh(app.preview.generation(), app.preview.mesh());
+    app.status = format!(
+        "Flow lines close-up | 3 curved paths | {} triangles",
+        app.preview.mesh().unwrap().triangles.len()
+    );
+    screenshot_app_with_dots(
+        &mut renderer,
+        &mut app,
+        &dir.join("trail-flow-lines-closeup.png"),
+        "Export",
+        false,
+    )?;
+    Ok(())
+}
 fn metric_option(
     ui: &mut egui::Ui,
     label: &str,
@@ -805,6 +1029,13 @@ struct App {
     recent: Vec<PathBuf>,
     take_entries: Vec<TakeEntry>,
     export_options: ExportOptions,
+    preview_shape: bool,
+    preview: PreviewQueue,
+    preview_dropped: Arc<AtomicUsize>,
+    trail_markers: TrailMarkers,
+    trail_options: TrailOptions,
+    export_cancel: Option<Arc<AtomicBool>>,
+    export_progress: Arc<AtomicUsize>,
     export_destination: ExportDestination,
     last_export: Option<PathBuf>,
     export_rx: Option<mpsc::Receiver<Result<String, String>>>,
@@ -885,6 +1116,13 @@ impl App {
             recent,
             take_entries,
             export_options,
+            preview_shape: false,
+            preview: PreviewQueue::default(),
+            preview_dropped: Arc::new(AtomicUsize::new(0)),
+            trail_markers: TrailMarkers::default(),
+            trail_options: TrailOptions::default(),
+            export_cancel: None,
+            export_progress: Arc::new(AtomicUsize::new(0)),
             export_destination: ExportDestination::default(),
             last_export: None,
             export_rx: None,
@@ -983,6 +1221,7 @@ impl App {
             .and_then(|b| self.state.open_take_bytes(&b))
         {
             Ok(()) => {
+                self.trail_markers.clear();
                 self.status = format!("Playback: {}", path.display());
                 self.recent.insert(0, path);
             }
@@ -991,6 +1230,30 @@ impl App {
                 self.status = e;
             }
         }
+    }
+    fn set_range_action(&mut self, action: RangeAction) {
+        let Some(t) = &self.state.timeline else {
+            self.status = "Open a take to set a trail range".into();
+            return;
+        };
+        let step = t.step_index();
+        let max = t.take().steps.len();
+        let result = match action {
+            RangeAction::SetIn => self.trail_markers.set_in(step, max),
+            RangeAction::SetOut => self.trail_markers.set_out(step, max),
+        };
+        self.status = match result {
+            Ok(()) => format!(
+                "{} {:.2} s",
+                if action == RangeAction::SetIn {
+                    "In"
+                } else {
+                    "Out"
+                },
+                step as f64 / 60.0
+            ),
+            Err(e) => e,
+        };
     }
     fn do_transport(&mut self, action: TransportAction) {
         if matches!(
@@ -1212,12 +1475,62 @@ impl App {
                     }
                 }
             }
+            if let Some(t) = &self.state.timeline {
+                let max = t.take().steps.len().max(1) as f32;
+                let track = slider.rect.shrink2(egui::vec2(7.0, 0.0));
+                let marker_x = |step: usize| track.left() + track.width() * (step as f32 / max);
+                if let (Some(start), Some(end)) =
+                    (self.trail_markers.in_step, self.trail_markers.out_step)
+                {
+                    let span = egui::Rect::from_min_max(
+                        egui::pos2(marker_x(start), track.bottom() - 5.0),
+                        egui::pos2(marker_x(end), track.bottom() - 1.0),
+                    );
+                    ui.painter()
+                        .rect_filled(span, 2.0, egui::Color32::from_rgb(30, 220, 220));
+                }
+                for (marker, color) in [
+                    (self.trail_markers.in_step, egui::Color32::GREEN),
+                    (self.trail_markers.out_step, egui::Color32::YELLOW),
+                ] {
+                    if let Some(step) = marker {
+                        let x = marker_x(step);
+                        ui.painter().line_segment(
+                            [egui::pos2(x, track.top()), egui::pos2(x, track.bottom())],
+                            egui::Stroke::new(2.0, color),
+                        );
+                    }
+                }
+            }
             ui.monospace(format!(
                 "{:02}:{:04.1}",
                 (duration / 60.0) as u32,
                 duration % 60.0
             ));
         });
+        if self.state.timeline.is_some() {
+            ui.horizontal(|ui| {
+                if ui.button("Set In").clicked() {
+                    self.set_range_action(RangeAction::SetIn);
+                }
+                if ui.button("Set Out").clicked() {
+                    self.set_range_action(RangeAction::SetOut);
+                }
+                if ui.button("Clear range").clicked() {
+                    self.trail_markers.clear();
+                    self.status = "Range cleared".into();
+                }
+                if let (Some(start), Some(end)) =
+                    (self.trail_markers.in_step, self.trail_markers.out_step)
+                {
+                    ui.monospace(format!(
+                        "In {:.2} s   Out {:.2} s",
+                        start as f32 / 60.0,
+                        end as f32 / 60.0
+                    ));
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label("Input:");
             egui::ComboBox::from_id_salt("input-mode")
@@ -1372,6 +1685,12 @@ impl App {
                         (Format::Glb, "glTF"),
                         (Format::StlCubes, "STL cubes"),
                         (Format::StlSurface, "STL surface"),
+                        (Format::FluidStl, "Fluid surface STL"),
+                        (Format::FluidPly, "Fluid surface PLY"),
+                        (Format::FluidGlb, "Fluid surface glTF"),
+                        (Format::TrailStl, "Motion trail STL"),
+                        (Format::TrailPly, "Motion trail PLY"),
+                        (Format::TrailGlb, "Motion trail glTF"),
                     ] {
                         ui.selectable_value(&mut self.export_options.format, f, label);
                     }
@@ -1382,6 +1701,16 @@ impl App {
             {
                 self.start_export();
             }
+            if let Some(cancel) = &self.export_cancel {
+                ui.label(format!(
+                    "{}%",
+                    self.export_progress.load(Ordering::Relaxed) / 10
+                ));
+                if ui.button("Cancel").clicked() {
+                    cancel.store(true, Ordering::Relaxed);
+                    self.status = "Cancelling trail export…".into();
+                }
+            }
             if let Some(path) = self
                 .last_export
                 .clone()
@@ -1391,59 +1720,172 @@ impl App {
                     self.open_external(&path, true);
                 }
             }
-            egui::CollapsingHeader::new("Options").show(ui, |ui| {
-                ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
-                if matches!(self.export_options.format, Format::Ply | Format::Glb) {
-                    ui.horizontal(|ui| {
-                        ui.label("Geometry:");
-                        ui.selectable_value(&mut self.export_options.geometry, Geometry::Cubes, "Cubes");
-                        ui.selectable_value(&mut self.export_options.geometry, Geometry::Points, "Points");
-                    });
-                    ui.small("Points are for point-cloud tools (Blender geometry nodes, CloudCompare); they do not preview in Quick Look.");
-                }
-                ui.checkbox(&mut self.export_options.blocky, "Blocky surface");
-                let spacing = self
-                    .state
-                    .timeline
-                    .as_ref()
-                    .map(|t| t.take().settings.spacing_m)
-                    .unwrap_or(self.state.engine.settings().spacing_m);
-                let shown = self.export_options.ui_values(spacing);
-                metric_option(
-                    ui,
-                    "Threshold",
-                    &mut self.export_options.threshold_m,
-                    shown.threshold_m,
-                    spacing * 0.1,
-                );
-                metric_option(
-                    ui,
-                    "Cube edge",
-                    &mut self.export_options.cube_edge_m,
-                    shown.cube_edge_m,
-                    spacing * 0.25,
-                );
-                metric_option(
-                    ui,
-                    "Surface radius",
-                    &mut self.export_options.surface_radius_m,
-                    shown.surface_radius_m,
-                    spacing * 1.5,
-                );
-                ui.add(
-                    egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99).text("Iso"),
-                );
-                ui.label("Destination:");
-                let mut shown = self.export_destination.display().to_owned();
-                if ui.text_edit_singleline(&mut shown).changed() {
-                    self.export_destination.user_typed(&shown);
-                }
-            });
+            ui.small("Export controls: left panel > Export");
         });
         if !self.selected_take.is_empty() {
             ui.small(format!("Selected take: {}", self.selected_take));
         }
         ui.label(&self.status);
+    }
+    fn export_options_ui(&mut self, ui: &mut egui::Ui) {
+        ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
+        let fluid_still = matches!(
+            self.export_options.format,
+            Format::FluidStl | Format::FluidPly | Format::FluidGlb
+        );
+        let trail = self.export_options.format.is_trail();
+        if fluid_still || trail {
+            if trail {
+                if self.trail_options.style == TrailStyle::SweptVolume {
+                    ui.small(
+                        "Swept volume uses movement from In; Threshold is movement in metres.",
+                    );
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Trail style:");
+                    ui.selectable_value(
+                        &mut self.trail_options.style,
+                        TrailStyle::SweptVolume,
+                        "Swept volume",
+                    );
+                    ui.selectable_value(
+                        &mut self.trail_options.style,
+                        TrailStyle::FlowLines,
+                        "Flow lines",
+                    );
+                });
+                ui.add(
+                    egui::Slider::new(&mut self.trail_options.sample_every_steps, 1..=120)
+                        .text("Sample every steps"),
+                );
+                if self.state.timeline.is_none() {
+                    ui.colored_label(
+                        egui::Color32::YELLOW,
+                        "Motion trail needs Playback and an In/Out range",
+                    );
+                } else if let Some(t) = &self.state.timeline {
+                    if let Err(e) = self.trail_markers.range(t.take().steps.len()) {
+                        ui.colored_label(egui::Color32::YELLOW, e);
+                    }
+                }
+                if self.trail_options.style == TrailStyle::FlowLines {
+                    ui.add(
+                        egui::Slider::new(&mut self.trail_options.tube_radius_m, 0.001..=0.2)
+                            .text("Tube radius (m)"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut self.trail_options.path_threshold_m, 0.0..=1.0)
+                            .text("Path movement (m)"),
+                    );
+                    ui.add(
+                        egui::Slider::new(&mut self.trail_options.max_paths, 1..=5000)
+                            .text("Path cap"),
+                    );
+                    if self.preview.mesh().is_some() {
+                        ui.small(format!(
+                            "Paths dropped: {}",
+                            self.preview_dropped.load(Ordering::Relaxed)
+                        ));
+                    }
+                }
+            }
+            if fluid_still || self.trail_options.style == TrailStyle::SweptVolume {
+                ui.add(
+                    egui::Slider::new(&mut self.export_options.fluid.smoothness, 0.0..=1.0)
+                        .text("Smoothness"),
+                );
+            }
+            ui.checkbox(&mut self.preview_shape, "Preview shape");
+            let spacing = self
+                .state
+                .timeline
+                .as_ref()
+                .map(|t| t.take().settings.spacing_m)
+                .unwrap_or(self.state.engine.settings().spacing_m);
+            if fluid_still || self.trail_options.style == TrailStyle::SweptVolume {
+                let mut detail = self.export_options.fluid.detail_m.unwrap_or(spacing * 0.25);
+                if ui
+                    .add(egui::Slider::new(&mut detail, spacing * 0.1..=spacing).text("Detail (m)"))
+                    .changed()
+                {
+                    self.export_options.fluid.detail_m = Some(detail);
+                }
+                ui.add(
+                    egui::DragValue::new(&mut self.export_options.fluid.remove_below_m3)
+                        .speed(0.00001)
+                        .range(0.0..=1.0)
+                        .prefix("Remove small pieces < ")
+                        .suffix(" m³"),
+                );
+                ui.small(format!("Cell size: {:.3} m", detail));
+            }
+            if self.preview.is_busy() {
+                ui.spinner();
+                ui.small("Computing shape…");
+            }
+            if let Some(mesh) = self.preview.mesh() {
+                ui.small(format!(
+                    "Estimated triangles: {} (exact preview mesh)",
+                    mesh.triangles.len()
+                ));
+            }
+            if let Some(error) = self.preview.error() {
+                ui.colored_label(egui::Color32::RED, error);
+            }
+        }
+        if matches!(self.export_options.format, Format::Ply | Format::Glb) {
+            ui.horizontal(|ui| {
+                ui.label("Geometry:");
+                ui.selectable_value(&mut self.export_options.geometry, Geometry::Cubes, "Cubes");
+                ui.selectable_value(
+                    &mut self.export_options.geometry,
+                    Geometry::Points,
+                    "Points",
+                );
+            });
+            ui.small("Points are for point-cloud tools (Blender geometry nodes, CloudCompare); they do not preview in Quick Look.");
+        }
+        if !fluid_still && !trail {
+            ui.checkbox(&mut self.export_options.blocky, "Blocky surface");
+        }
+        let spacing = self
+            .state
+            .timeline
+            .as_ref()
+            .map(|t| t.take().settings.spacing_m)
+            .unwrap_or(self.state.engine.settings().spacing_m);
+        let shown = self.export_options.ui_values(spacing);
+        if self.export_options.displaced_only {
+            metric_option(
+                ui,
+                "Threshold",
+                &mut self.export_options.threshold_m,
+                shown.threshold_m,
+                spacing * 0.1,
+            );
+        }
+        if !fluid_still && !trail {
+            metric_option(
+                ui,
+                "Cube edge",
+                &mut self.export_options.cube_edge_m,
+                shown.cube_edge_m,
+                spacing * 0.25,
+            );
+            metric_option(
+                ui,
+                "Surface radius",
+                &mut self.export_options.surface_radius_m,
+                shown.surface_radius_m,
+                spacing * 1.5,
+            );
+            ui.add(egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99).text("Iso"));
+        }
+        ui.label("Destination:");
+        let mut shown = self.export_destination.display().to_owned();
+        if ui.text_edit_singleline(&mut shown).changed() {
+            self.export_destination.user_typed(&shown);
+        }
     }
     fn view_with_center_overlay(&mut self, ui: &mut egui::Ui, now: Instant) {
         let view = draw_view_controls(ui, &mut self.camera);
@@ -1647,6 +2089,10 @@ impl App {
         if self.export_rx.is_some() {
             return;
         }
+        if self.export_options.format.is_trail() {
+            self.start_trail_export();
+            return;
+        }
         let snapshot = self.state.snapshot();
         let options = self.export_options.clone();
         let dir = match self.storage.ensure_exports() {
@@ -1698,6 +2144,245 @@ impl App {
             let _ = tx.send(result);
         });
     }
+    fn start_trail_export(&mut self) {
+        let Some(timeline) = &self.state.timeline else {
+            self.status = "Open a take to export a motion trail".into();
+            return;
+        };
+        let range = match self.trail_markers.range(timeline.take().steps.len()) {
+            Ok(range) => range,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        if let Err(e) = self.trail_options.validate() {
+            self.status = e;
+            return;
+        }
+        let take = timeline.take().clone();
+        let dir = match self.storage.ensure_exports() {
+            Ok(dir) => dir,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        let name = PathBuf::from(&self.selected_take)
+            .file_stem()
+            .and_then(|v| v.to_str())
+            .unwrap_or("take")
+            .to_owned();
+        let format = self.export_options.format;
+        let path = match self.export_destination.resolve_trail(
+            &dir,
+            &name,
+            range,
+            self.trail_options.style,
+            format,
+        ) {
+            Ok(p) => p,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        if let Some(parent) = path.parent() {
+            if let Err(e) = fs::create_dir_all(parent) {
+                self.status = format!("Create export folder {}: {e}", parent.display());
+                return;
+            }
+        }
+        let options = self.trail_options;
+        let fluid = self.export_options.fluid;
+        let selection = self.export_options.selection();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let progress = Arc::new(AtomicUsize::new(0));
+        self.export_cancel = Some(cancel.clone());
+        self.export_progress = progress.clone();
+        self.export_destination.show_written(&path);
+        self.last_export = Some(path.clone());
+        let (tx, rx) = mpsc::channel();
+        self.export_rx = Some(rx);
+        self.status = "Exporting motion trail…".into();
+        std::thread::spawn(move || {
+            let result = export_trail_to_path(
+                &take,
+                range,
+                selection,
+                fluid,
+                options,
+                format.extension(),
+                &path,
+                Some(&cancel),
+                &progress,
+            )
+            .map(|(built, counts, size)| {
+                format!(
+                    "{}; {} samples, {} paths dropped",
+                    export_status(format, counts, size, &path),
+                    built.samples,
+                    built.dropped
+                )
+            });
+            let _ = tx.send(result);
+        });
+    }
+    fn update_preview(&mut self, now: Instant) {
+        if self.export_options.format.is_trail() {
+            self.update_trail_preview(now);
+            return;
+        }
+        if !matches!(
+            self.export_options.format,
+            Format::FluidStl | Format::FluidPly | Format::FluidGlb
+        ) {
+            if self.preview.key().is_some() {
+                self.preview.clear();
+            }
+            return;
+        }
+        let step = self
+            .state
+            .timeline
+            .as_ref()
+            .map(|t| t.step_index())
+            .unwrap_or(self.state.engine.step_index() / 60 * 60);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.selected_take.hash(&mut hasher);
+        self.state.timeline.is_some().hash(&mut hasher);
+        step.hash(&mut hasher);
+        self.export_options.displaced_only.hash(&mut hasher);
+        self.export_options
+            .threshold_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .smoothness
+            .to_bits()
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .detail_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .radius_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .remove_below_m3
+            .to_bits()
+            .hash(&mut hasher);
+        let key = hasher.finish();
+        if self.preview.key() != Some(key) {
+            let snapshot = self.state.snapshot();
+            let selection = self.export_options.selection();
+            let options = self.export_options.fluid;
+            let now_ms = now.duration_since(self.clock_origin).as_millis() as u64;
+            self.preview.request(key, now_ms, move |cancel| {
+                sbf_export::fluid::fluid_mesh_with_cancel(
+                    &snapshot,
+                    selection,
+                    options,
+                    Some(cancel),
+                )
+                .map_err(|e| e.to_string())
+            });
+        }
+        self.preview
+            .poll(now.duration_since(self.clock_origin).as_millis() as u64);
+    }
+    fn update_trail_preview(&mut self, now: Instant) {
+        let Some(timeline) = &self.state.timeline else {
+            if self.preview.key().is_some() {
+                self.preview.clear();
+            }
+            return;
+        };
+        if !self.preview_shape {
+            if self.preview.key().is_some() {
+                self.preview.clear();
+            }
+            return;
+        }
+        let Ok(range) = self.trail_markers.range(timeline.take().steps.len()) else {
+            if self.preview.key().is_some() {
+                self.preview.clear();
+            }
+            return;
+        };
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        "trail".hash(&mut hasher);
+        self.selected_take.hash(&mut hasher);
+        range.in_step.hash(&mut hasher);
+        range.out_step.hash(&mut hasher);
+        self.trail_options.style.label().hash(&mut hasher);
+        self.trail_options.sample_every_steps.hash(&mut hasher);
+        self.trail_options.tube_radius_m.to_bits().hash(&mut hasher);
+        self.trail_options
+            .path_threshold_m
+            .to_bits()
+            .hash(&mut hasher);
+        self.trail_options.max_paths.hash(&mut hasher);
+        self.export_options.displaced_only.hash(&mut hasher);
+        self.export_options
+            .threshold_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .smoothness
+            .to_bits()
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .detail_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .radius_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .remove_below_m3
+            .to_bits()
+            .hash(&mut hasher);
+        let key = hasher.finish();
+        if self.preview.key() != Some(key) {
+            let take = timeline.take().clone();
+            let selection = self.export_options.selection();
+            let fluid = self.export_options.fluid;
+            let options = self.trail_options;
+            let dropped = Arc::new(AtomicUsize::new(0));
+            self.preview_dropped = dropped.clone();
+            self.preview.request(
+                key,
+                now.duration_since(self.clock_origin).as_millis() as u64,
+                move |cancel| {
+                    let progress = AtomicUsize::new(0);
+                    let built = trail_mesh(
+                        &take,
+                        range,
+                        selection,
+                        fluid,
+                        options,
+                        Some(cancel),
+                        &progress,
+                    )?;
+                    dropped.store(built.dropped, Ordering::Relaxed);
+                    Ok(built.mesh)
+                },
+            );
+        }
+        self.preview
+            .poll(now.duration_since(self.clock_origin).as_millis() as u64);
+    }
     fn frame(&mut self) {
         let now = Instant::now();
         if let Some(s) = &mut self.supervisor {
@@ -1718,6 +2403,7 @@ impl App {
                 }
                 self.status = r.unwrap_or_else(|e| e);
                 self.export_rx = None;
+                self.export_cancel = None;
             }
         }
         if let Some(r) = &self.receiver {
@@ -1768,6 +2454,7 @@ impl App {
                 self.status = e;
             }
         }
+        self.update_preview(now);
         if now.duration_since(self.stats_at) >= Duration::from_secs(1) {
             let secs = now.duration_since(self.stats_at).as_secs_f32();
             self.packet_rate = (self.accepted - self.last_stats_packets) as f32 / secs;
@@ -1797,7 +2484,7 @@ impl App {
                 .min_size(150.0)
                 .show(ui, |ui| self.transport_bar(ui, now));
             egui::Panel::left("controls")
-                .default_size(280.0)
+                .default_size(340.0)
                 .show(ui, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| self.panels(ui, now, None));
                 });
@@ -1815,6 +2502,14 @@ impl App {
         let scale = window.scale_factor() as f32;
         let jobs = ctx.tessellate(output.shapes, scale);
         let r = self.renderer.as_mut().unwrap();
+        r.set_preview_mesh(
+            self.preview.generation(),
+            if self.preview_shape {
+                self.preview.mesh()
+            } else {
+                None
+            },
+        );
         let ui = self.egui_renderer.as_mut().unwrap();
         for (id, deltas) in &output.textures_delta.set {
             for delta in deltas {
@@ -2045,6 +2740,12 @@ impl App {
                     egui::Slider::new(&mut self.style.rest_opacity, 0.0..=0.2).text("Rest opacity"),
                 );
             },
+        );
+        section(
+            ui,
+            "Export",
+            expand == Some("all") || expand == Some("Export"),
+            |ui| self.export_options_ui(ui),
         );
         section(
             ui,
@@ -2358,6 +3059,9 @@ impl ApplicationHandler for App {
                 }
                 if let Key::Character(s) = &event.logical_key {
                     if let Some(c) = s.chars().next() {
+                        if let Some(action) = range_key_action(c, false) {
+                            self.set_range_action(action);
+                        }
                         if c.eq_ignore_ascii_case(&'r') {
                             if let Some(action) = key_action(TransportKey::R, false) {
                                 self.do_transport(action);

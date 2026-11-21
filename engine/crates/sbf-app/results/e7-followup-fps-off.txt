@@ -1,0 +1,13 @@
+Running as unit: run-p674848-i13276415.scope; invocation ID: 79f3cc25d69146d78e7419a51923f205
+    Finished `release` profile [optimized] target(s) in 0.11s
+     Running `target/release/sbf-app --spacing 0.1`
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+fps=58.6 sim_ms=1.97 render_ms=0.58 sim_ratio=0.99 dots=226981 packets_per_s=0.0
+fps=59.7 sim_ms=1.83 render_ms=0.60 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.8 sim_ms=2.04 render_ms=0.50 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.8 sim_ms=1.93 render_ms=0.64 sim_ratio=1.01 dots=226981 packets_per_s=0.0
+fps=59.7 sim_ms=2.06 render_ms=0.50 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.9 sim_ms=1.86 render_ms=0.50 sim_ratio=1.00 dots=226981 packets_per_s=0.0
+fps=59.7 sim_ms=1.94 render_ms=0.64 sim_ratio=0.99 dots=226981 packets_per_s=0.0
+fps=59.8 sim_ms=0.94 render_ms=0.61 sim_ratio=1.01 dots=226981 packets_per_s=0.0
+exit=124

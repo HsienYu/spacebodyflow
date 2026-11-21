@@ -1,0 +1,4 @@
+Running as unit: run-p494728-i13102287.scope; invocation ID: c53555b6c23c45b3a20a0549b925dedc
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `release` profile [optimized] target(s) in 6.96s

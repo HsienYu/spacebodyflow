@@ -1,0 +1,34 @@
+Running as unit: run-p552485-i13121248.scope; invocation ID: 684f5f272b494775bf819245a7c16600
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `release` profile [optimized] target(s) in 4.52s
+     Running tests/oracle_e7.rs (target/release/deps/oracle_e7-28a11cf7f3820217)
+
+running 1 test
+kind|smoothness/style|format|triangles|bytes|seconds|components|closed
+A|0.00|stl|1812764|90638284|5.488|824|ok
+A|0.00|ply|1812764|154085175|7.575|824|ok
+A|0.00|glb|1812764|130519776|6.638|824|ok
+A|0.65|stl|1352028|67601484|4.654|1|ok
+A|0.65|ply|1352028|114922615|6.551|1|ok
+A|0.65|glb|1352028|97346788|5.144|1|ok
+A|1.00|stl|1152416|57620884|3.656|1|ok
+A|1.00|ply|1152416|97955595|4.971|1|ok
+A|1.00|glb|1152416|82974724|4.325|1|ok
+B|swept|stl|1297040|64852084|4.146|1|ok
+B|swept|ply|1297040|110248635|5.664|1|ok
+test local_oracle_e7_table has been running for over 60 seconds
+B|swept|glb|1297040|93387652|4.838|1|ok
+
+thread 'local_oracle_e7_table' (552632) panicked at crates/sbf-app/tests/oracle_e7.rs:96:72:
+called `Result::unwrap()` on an `Err` value: "invalid export option: degenerate triangle at output precision"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test local_oracle_e7_table ... FAILED
+
+failures:
+
+failures:
+    local_oracle_e7_table
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 60.87s
+
+error: test failed, to rerun pass `-p sbf-app --test oracle_e7`

@@ -1,0 +1,23 @@
+Running as unit: run-p554392-i13158064.scope; invocation ID: 5b886e67edbd49669afb9cddf2eb5445
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-71d0ba0cfebaedb5)
+
+running 1 test
+test flow_tubes_skip_stationary_sample_segments_without_degenerate_output ... FAILED
+
+failures:
+
+---- flow_tubes_skip_stationary_sample_segments_without_degenerate_output stdout ----
+
+thread 'flow_tubes_skip_stationary_sample_segments_without_degenerate_output' (554514) panicked at crates/sbf-export/tests/trail_e7.rs:54:45:
+called `Result::unwrap()` on an `Err` value: InvalidOption("degenerate triangle at output precision")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    flow_tubes_skip_stationary_sample_segments_without_degenerate_output
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-export --test trail_e7`

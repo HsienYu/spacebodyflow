@@ -1,6 +1,7 @@
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use sbf_core::lattice::Capsule;
+use sbf_export::fluid::FluidMesh;
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 pub struct Dot {
@@ -59,6 +60,12 @@ struct Line {
     pos: [f32; 4],
     color: [f32; 4],
 }
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct MeshVertex {
+    pos: [f32; 4],
+    normal: [f32; 4],
+}
 pub use sbf_app::ViewCamera as Camera;
 fn camera_uniform(
     camera: &Camera,
@@ -100,6 +107,10 @@ pub struct Renderer {
     bind: wgpu::BindGroup,
     dot_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
+    mesh_pipeline: wgpu::RenderPipeline,
+    mesh_buffer: Option<wgpu::Buffer>,
+    mesh_vertices: u32,
+    mesh_generation: Option<u64>,
     depth: wgpu::TextureView,
     width: u32,
     height: u32,
@@ -228,7 +239,8 @@ impl Renderer {
         let mk = |entry_v: &str,
                   entry_f: &str,
                   topology: wgpu::PrimitiveTopology,
-                  vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>]| {
+                  vertex_buffers: &[Option<wgpu::VertexBufferLayout<'_>>],
+                  solid_depth: bool| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(entry_v),
                 layout: Some(&pipeline_layout),
@@ -242,7 +254,17 @@ impl Renderer {
                     topology,
                     ..Default::default()
                 },
-                depth_stencil: depth_state.clone(),
+                depth_stencil: if solid_depth {
+                    Some(wgpu::DepthStencilState {
+                        format: wgpu::TextureFormat::Depth24Plus,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(wgpu::CompareFunction::Less),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    })
+                } else {
+                    depth_state.clone()
+                },
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
@@ -263,6 +285,7 @@ impl Renderer {
             "dot_fragment",
             wgpu::PrimitiveTopology::TriangleList,
             &[],
+            false,
         );
         let line_layout = wgpu::VertexBufferLayout {
             array_stride: std::mem::size_of::<Line>() as u64,
@@ -285,6 +308,29 @@ impl Renderer {
             "line_fragment",
             wgpu::PrimitiveTopology::LineList,
             &[Some(line_layout)],
+            false,
+        );
+        let mesh_pipeline = mk(
+            "mesh_vertex",
+            "mesh_fragment",
+            wgpu::PrimitiveTopology::TriangleList,
+            &[Some(wgpu::VertexBufferLayout {
+                array_stride: std::mem::size_of::<MeshVertex>() as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &[
+                    wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x4,
+                        offset: 0,
+                        shader_location: 0,
+                    },
+                    wgpu::VertexAttribute {
+                        format: wgpu::VertexFormat::Float32x4,
+                        offset: 16,
+                        shader_location: 1,
+                    },
+                ],
+            })],
+            true,
         );
         let depth = make_depth(&device, width, height);
         Ok(Self {
@@ -298,6 +344,10 @@ impl Renderer {
             bind,
             dot_pipeline,
             line_pipeline,
+            mesh_pipeline,
+            mesh_buffer: None,
+            mesh_vertices: 0,
+            mesh_generation: None,
             depth,
             width,
             height,
@@ -307,6 +357,35 @@ impl Renderer {
         self.width = w.max(1);
         self.height = h.max(1);
         self.depth = make_depth(&self.device, self.width, self.height);
+    }
+    pub fn set_preview_mesh(&mut self, generation: u64, mesh: Option<&FluidMesh>) {
+        let Some(mesh) = mesh else {
+            self.mesh_buffer = None;
+            self.mesh_vertices = 0;
+            self.mesh_generation = None;
+            return;
+        };
+        if self.mesh_generation == Some(generation) {
+            return;
+        }
+        let mut vertices = Vec::with_capacity(mesh.triangles.len() * 3);
+        for (triangle, normals) in mesh.triangles.iter().zip(&mesh.vertex_normals) {
+            for (point, n) in triangle.iter().zip(normals) {
+                vertices.push(MeshVertex {
+                    pos: [point[0], point[1], point[2], 1.0],
+                    normal: [n[0], n[1], n[2], 0.0],
+                });
+            }
+        }
+        self.mesh_vertices = vertices.len() as u32;
+        self.mesh_buffer = Some(self.device.create_buffer_init(
+            &wgpu::util::BufferInitDescriptor {
+                label: Some("fluid preview"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            },
+        ));
+        self.mesh_generation = Some(generation);
     }
     pub fn upload(&mut self, dots: &[Dot]) {
         if dots.len() != self.dot_capacity {
@@ -355,17 +434,10 @@ impl Renderer {
     ) -> f64 {
         let start = Instant::now();
         self.upload(dots);
-        self.queue.write_buffer(
-            &self.camera_buffer,
-            0,
-            bytemuck::bytes_of(&camera_uniform(
-                &camera,
-                self.width,
-                self.height,
-                style,
-                volume,
-            )),
-        );
+        let mut uniform = camera_uniform(&camera, self.width, self.height, style, volume);
+        uniform.dot_style[2] = if self.mesh_buffer.is_some() { 1.0 } else { 0.0 };
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
         let lines = scene_lines(caps, volume, marker);
         let line_buf = self
             .device
@@ -414,6 +486,11 @@ impl Renderer {
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_pipeline(&self.dot_pipeline);
             pass.draw(0..6, 0..dots.len() as u32);
+            if let Some(mesh) = &self.mesh_buffer {
+                pass.set_pipeline(&self.mesh_pipeline);
+                pass.set_vertex_buffer(0, mesh.slice(..));
+                pass.draw(0..self.mesh_vertices, 0..1);
+            }
             pass.set_pipeline(&self.line_pipeline);
             pass.set_vertex_buffer(0, line_buf.slice(..));
             pass.draw(0..lines.len() as u32, 0..1);
