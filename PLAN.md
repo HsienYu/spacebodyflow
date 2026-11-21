@@ -152,7 +152,7 @@ Entries from 2026-11-16 to 2026-11-17: `docs/plan-archive/2026-11.md`.
 - Decisions: Trackpad navigation needs Shift (user). Data in `~/Documents/SpaceBodyFlow/` (user). Calibration and marks stay in the repo checkout under `sensing/`.
 - Next steps: The user's Mac trial of calibration, Set center, trackpad and Finder buttons; then the two-camera protocol (`tests/manual/two-camera.md`, `tests/manual/calibration-ui.md`). Open: single-camera quick-test mode (offered, user has not answered); full cross-vendor review; release and remove the worker and worktree when the user's trial needs no follow-up.
 
-### 2026-11-21 14:55 CET -- Claude Code (coordinator, user-driven session)
+### 2026-11-21 14:50 CET -- Claude Code (coordinator, user-driven session)
 - State: User told that E5 is live on the Mac. User declined the single-camera quick-test mode (decision recorded). PLAN.md passed 30 KB: the finished spike sections and the 2026-11-16/17 handoff entries moved verbatim to `docs/plan-archive/2026-11.md` (line check: 0 lines lost); the pose stream v0 contract and the open spike item stay here.
 - Next steps: Wait for the user's Mac trial (calibration screen, Set center, Shift trackpad, Finder buttons, fps), then `tests/manual/two-camera.md` and `tests/manual/calibration-ui.md`; full cross-vendor review; release the E3 worker and remove its worktree when no follow-up is expected.
 - Open questions: None from the user.
