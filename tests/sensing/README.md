@@ -6,4 +6,6 @@ Run `python -m pytest tests/sensing -q` with the exact versions in `sensing/requ
 
 The threshold follow-up adds 30-trial four-person matching at 3 px noise, 30 trials at 5 px with 4 px calibration RMS on each camera, a near crossing at 3 px, an inconsistent-pair rejection at the adjusted threshold, CLI override and matching diagnostics. Its complete red and final outputs are in `results/s2-threshold-red.txt` and `results/s2-threshold-final.txt`.
 
+`test_dance_motion.py` projects one- and two-person parabolic jumps (0.5 and 0.8 m peak, 1 and 3 px noise), a two-second raised-leg floor pose, and ten trials each of 0.4 m and 0.07 m crossing separation. It checks accepted two-camera pairs, confidence, stable track IDs, and rejection of wrong cross-camera pairs. Its complete red and final outputs are in `results/s2-dance-red.txt` and `results/s2-dance-final.txt`, with before/after counts in adjacent files.
+
 Complete runner output for S2 is saved under gitignored `tests/sensing/results/`: `s2-red.txt` has the first red collection failure, and `s2-final.txt` has the final full suite and end-to-end throughput. Set `SBF_SYNTHETIC_RECORD=tests/sensing/results/s2-synthetic-udp.jsonl` when running the suite to save the 80 received v1 packets. No frame images, real subjects, or credentials are fixtures.

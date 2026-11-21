@@ -277,13 +277,13 @@ def _assignment(costs, threshold):
             return
         visit(i+1, used, pairs, total)
         for j in range(cols):
-            if j not in used and costs[i][j] <= threshold:
+            if j not in used and math.isfinite(costs[i][j]) and costs[i][j] <= threshold:
                 visit(i+1, used | {j}, pairs + [(i, j)], total + costs[i][j])
     visit(0, set(), [], 0.)
     return list(best[2])
 
 
-def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b, threshold_px=float('inf')):
+def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b):
     Ra, ta = pose_a; Rb, tb = pose_b
     R = Rb @ Ra.T; t = tb - R @ ta
     tx = np.array([[0, -t[2], t[1]], [t[2], 0, -t[0]], [-t[1], t[0], 0.]])
@@ -298,19 +298,17 @@ def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b, threshold_px=float('inf')):
         e = abs(xb @ lb) * .5 * (1/np.linalg.norm(lb[:2]) + 1/np.linalg.norm(la[:2]))
         errors.append(e)
     if len(errors) < 3: return float('inf')
-    median_error = float(np.median(errors))
-    if median_error > threshold_px: return median_error
-    # A geometrically plausible epipolar line can still join two different
-    # people near the baseline. Both ankles then triangulate off the floor.
+    return float(np.median(errors))
+
+
+def _ankles_near_floor(a, b, Ka, pose_a, Kb, pose_b):
     ankle_heights = []
     for name in ('left_ankle', 'right_ankle'):
         if name in a and name in b and min(a[name][1], b[name][1]) >= .5:
             point = triangulate_two(a[name][0], b[name][0], Ka, *pose_a, Kb, *pose_b,
                                     max_residual_px=20.)
             if point is not None: ankle_heights.append(point[1])
-    if ankle_heights and not -.25 <= float(np.median(ankle_heights)) <= .35:
-        return float('inf')
-    return median_error
+    return bool(ankle_heights) and -.25 <= float(np.median(ankle_heights)) <= .35
 
 
 def matching_threshold_px(calibration_rms_px=(0., 0.), override=None):
@@ -325,16 +323,42 @@ def matching_threshold_px(calibration_rms_px=(0., 0.), override=None):
 
 
 def match_poses(views_a, views_b, Ka, pose_a, Kb, pose_b, threshold_px=None,
-                calibration_rms_px=(0., 0.), diagnostics=None):
+                calibration_rms_px=(0., 0.), diagnostics=None, track_predictions=None):
     """Global epipolar assignment with a per-pair rejection threshold."""
     threshold = matching_threshold_px(calibration_rms_px, threshold_px)
     for view in [*views_a, *views_b]: _validate_view(view)
-    costs = [[_epipolar_cost(a, b, Ka, pose_a, Kb, pose_b, threshold) for b in views_b] for a in views_a]
-    pairs = _assignment(costs, threshold)
+    raw = [[_epipolar_cost(a, b, Ka, pose_a, Kb, pose_b) for b in views_b] for a in views_a]
+    rows = [sum(cost <= threshold for cost in row) for row in raw]
+    cols = [sum(row[j] <= threshold for row in raw) for j in range(len(views_b))]
+    costs = [[cost if cost <= threshold else float('inf') for cost in row] for row in raw]
+    for i, row in enumerate(costs):
+        for j, cost in enumerate(row):
+            if not math.isfinite(cost) or (rows[i] == 1 and cols[j] == 1): continue
+            if track_predictions:
+                if 'pelvis' not in views_a[i] or 'pelvis' not in views_b[j]:
+                    costs[i][j] = float('inf')
+                    continue
+                point = triangulate_two(views_a[i]['pelvis'][0], views_b[j]['pelvis'][0],
+                                        Ka, *pose_a, Kb, *pose_b, max_residual_px=20.)
+                if point is None:
+                    costs[i][j] = float('inf')
+                else:
+                    costs[i][j] += 120. * min(np.linalg.norm(point - prior) for prior in track_predictions)
+            elif not _ankles_near_floor(views_a[i], views_b[j], Ka, pose_a, Kb, pose_b):
+                costs[i][j] = float('inf')
+    if not track_predictions:
+        # A floor-height check alone cannot resolve people whose candidate
+        # pairs are all physically plausible; leave those ambiguous.
+        ambiguous_rows = {i for i, row in enumerate(costs) if sum(math.isfinite(c) for c in row) > 1}
+        ambiguous_cols = {j for j in range(len(views_b)) if sum(math.isfinite(row[j]) for row in costs) > 1}
+        for i, row in enumerate(costs):
+            for j in range(len(row)):
+                if i in ambiguous_rows or j in ambiguous_cols: costs[i][j] = float('inf')
+    pairs = _assignment(costs, float('inf'))
     if diagnostics is not None:
         diagnostics.update(threshold_px=threshold,
-                           accepted_errors_px=[costs[i][j] for i, j in pairs],
-                           refused_pairs=sum(bool(row) and min(row) > threshold and math.isfinite(min(row)) for row in costs))
+                           accepted_errors_px=[raw[i][j] for i, j in pairs],
+                           refused_pairs=sum(bool(row) and min(row) > threshold and math.isfinite(min(row)) for row in raw))
     return pairs, [i for i in range(len(views_a)) if all(i != x for x, _ in pairs)], [j for j in range(len(views_b)) if all(j != y for _, y in pairs)]
 
 
@@ -379,11 +403,14 @@ class MultiPersonTracker:
 
     def process(self, views_a, views_b, t_ns):
         diagnostics = {}
-        pairs, unmatched_a, unmatched_b = match_poses(views_a, views_b, self.Ka, self.a, self.Kb, self.b,
-                                                      self.match_threshold_px, diagnostics=diagnostics)
-        detected = len(pairs) + len(unmatched_a) + len(unmatched_b)
         for ident, track in list(self.tracks.items()):
             if t_ns - track['seen'] > 1_000_000_000: del self.tracks[ident]
+        predictions = [track['position3d'] + track['velocity'] * min(max(0, (t_ns-track['seen'])/1e9), .1)
+                       for track in self.tracks.values()]
+        pairs, unmatched_a, unmatched_b = match_poses(views_a, views_b, self.Ka, self.a, self.Kb, self.b,
+                                                      self.match_threshold_px, diagnostics=diagnostics,
+                                                      track_predictions=predictions)
+        detected = len(pairs) + len(unmatched_a) + len(unmatched_b)
         candidates = []
         for i, j in pairs:
             temp = JointTracker(self.Ka, self.a, self.b, self.Kb)
@@ -406,7 +433,10 @@ class MultiPersonTracker:
                     predicted_distance = np.linalg.norm(observed - predicted[[0, 2]])
                 else:
                     observed = item[4]
-                    distance = np.linalg.norm(observed - track['position3d'])
+                    delta = observed - track['position3d']
+                    horizontal = np.linalg.norm(delta[[0, 2]])
+                    vertical = abs(delta[1])
+                    distance = horizontal if horizontal <= 3*max(dt, .033) + .06 and vertical <= 11*max(dt, .033) + .1 else float('inf')
                     predicted_distance = np.linalg.norm(observed - predicted)
                 row.append(float(predicted_distance) if distance <= 3*max(dt, .033) + .06 else float('inf'))
             costs.append(row)
