@@ -1,0 +1,13 @@
+Running as unit: run-p581162-i13178195.scope; invocation ID: 5c2cc41ee2744f1eb1a1aea4ca8dcbc4
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `release` profile [optimized] target(s) in 4.57s
+     Running tests/bench_e7.rs (target/release/deps/bench_e7-3df130b4c2de0360)
+
+running 1 test
+A|spacing=0.1|dots=226981|triangles=237068|mesh_seconds=0.049|simulation_seconds=0.108|estimate_error=0%
+A|spacing=0.05|dots=1771561|triangles=908116|mesh_seconds=0.245|simulation_seconds=0.589|estimate_error=0%
+B|range=10s|samples=21|triangles=520836|mesh_seconds=0.490|recording_seconds=0.493|progress=1000
+test local_e7_synthetic_budgets ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.99s
+

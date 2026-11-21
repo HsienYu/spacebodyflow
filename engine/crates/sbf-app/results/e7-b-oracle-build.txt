@@ -1,0 +1,4 @@
+Running as unit: run-p552001-i13193513.scope; invocation ID: bca252cdf2964141b9dc2689292a5ee9
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.50s
+  Executable tests/oracle_e7.rs (target/debug/deps/oracle_e7-852735918fcfdb5b)

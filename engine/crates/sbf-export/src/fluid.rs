@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 const ISO: f32 = 0.25;
 const MAX_GRID_SAMPLES: usize = 20_000_000;
+const MAX_TRIANGLES: usize = 4_000_000;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FluidOptions {
@@ -303,6 +304,9 @@ fn extract(
         }
         for y in 0..grid.dims[1] - 1 {
             for z in 0..grid.dims[2] - 1 {
+                if triangles.len() > MAX_TRIANGLES - 12 {
+                    return Err(ExportError::TooLarge);
+                }
                 let base = [x, y, z];
                 let ids: [usize; 8] = std::array::from_fn(|corner| {
                     grid.index([
@@ -514,4 +518,176 @@ pub fn write_fluid_glb(
         }
     }
     Ok(counts)
+}
+
+#[derive(Clone, Debug)]
+pub struct FlowLineResult {
+    pub mesh: FluidMesh,
+    pub dropped: usize,
+}
+fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+fn mul(a: [f32; 3], scale: f32) -> [f32; 3] {
+    a.map(|v| v * scale)
+}
+fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (0..3).map(|i| a[i] * b[i]).sum()
+}
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    dot(sub(a, b), sub(a, b)).sqrt()
+}
+fn catmull(a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], t: f32) -> [f32; 3] {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    std::array::from_fn(|i| {
+        0.5 * ((2.0 * b[i])
+            + (-a[i] + c[i]) * t
+            + (2.0 * a[i] - 5.0 * b[i] + 4.0 * c[i] - d[i]) * t2
+            + (-a[i] + 3.0 * b[i] - 3.0 * c[i] + d[i]) * t3)
+    })
+}
+/// Build smooth, closed tubes from sampled dot paths. The longest qualifying
+/// paths are retained, with index order as a deterministic tie breaker.
+pub fn flow_line_mesh(
+    paths: &[Vec<[f32; 3]>],
+    radius_m: f32,
+    threshold_m: f32,
+    max_paths: usize,
+) -> Result<FlowLineResult, ExportError> {
+    flow_line_mesh_with_cancel(paths, radius_m, threshold_m, max_paths, None)
+}
+pub fn flow_line_mesh_with_cancel(
+    paths: &[Vec<[f32; 3]>],
+    radius_m: f32,
+    threshold_m: f32,
+    max_paths: usize,
+    cancel: Option<&AtomicBool>,
+) -> Result<FlowLineResult, ExportError> {
+    cancelled(cancel)?;
+    if !radius_m.is_finite() || !(0.0001..=1.0).contains(&radius_m) {
+        return Err(ExportError::InvalidOption(
+            "tube radius must be from 0.0001 to 1 metre",
+        ));
+    }
+    if !threshold_m.is_finite() || !(0.0..=1000.0).contains(&threshold_m) {
+        return Err(ExportError::InvalidOption(
+            "path threshold must be from 0 to 1000 metres",
+        ));
+    }
+    if max_paths == 0 || max_paths > 5000 {
+        return Err(ExportError::InvalidOption(
+            "path cap must be from 1 to 5000",
+        ));
+    }
+    let total: usize = paths
+        .iter()
+        .try_fold(0usize, |n, p| n.checked_add(p.len()))
+        .ok_or(ExportError::TooLarge)?;
+    if total > 10_000_000 {
+        return Err(ExportError::TooLarge);
+    }
+    let mut eligible = Vec::new();
+    for (index, path) in paths.iter().enumerate() {
+        if path.iter().flatten().any(|v| !v.is_finite()) {
+            return Err(ExportError::InvalidOption(
+                "flow-line positions must be finite",
+            ));
+        }
+        if path.len() < 2 {
+            continue;
+        }
+        let length: f64 = path.windows(2).map(|v| distance(v[0], v[1]) as f64).sum();
+        if length > threshold_m as f64 {
+            eligible.push((index, length));
+        }
+    }
+    eligible.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let dropped = eligible.len().saturating_sub(max_paths);
+    eligible.truncate(max_paths);
+    if eligible.is_empty() {
+        return Err(ExportError::EmptySelection);
+    }
+    let mut mesh = FluidMesh {
+        triangles: Vec::new(),
+        vertex_normals: Vec::new(),
+        source_dots: eligible.len(),
+        components: 0,
+        cell_size_m: radius_m * 0.5,
+    };
+    let mut total_centers = 0usize;
+    for (index, _) in eligible {
+        cancelled(cancel)?;
+        let path = &paths[index];
+        let mut knots = vec![path[0]];
+        for &point in path.iter().skip(1) {
+            if distance(*knots.last().unwrap(), point) >= radius_m * 0.1 {
+                knots.push(point);
+            }
+        }
+        if knots.len() < 2 {
+            continue;
+        }
+        let mut centers = vec![path[0]];
+        for i in 0..knots.len() - 1 {
+            let a = knots[i.saturating_sub(1)];
+            let b = knots[i];
+            let c = knots[i + 1];
+            let d = knots[(i + 2).min(knots.len() - 1)];
+            for subdivision in 1..=4 {
+                let target = catmull(a, b, c, d, subdivision as f32 / 4.0);
+                let prior = *centers.last().unwrap();
+                let steps = (distance(prior, target) / (radius_m * 0.5)).ceil().max(1.0) as usize;
+                if steps > 100_000 || centers.len() + steps > 200_000 {
+                    return Err(ExportError::TooLarge);
+                }
+                for n in 1..=steps {
+                    centers.push(add(prior, mul(sub(target, prior), n as f32 / steps as f32)));
+                }
+            }
+        }
+        let center_count = centers.len();
+        total_centers = total_centers
+            .checked_add(center_count)
+            .ok_or(ExportError::TooLarge)?;
+        if total_centers > 2_000_000 {
+            return Err(ExportError::TooLarge);
+        }
+        let snapshot = Snapshot {
+            volume_size_m: [1000.0; 3],
+            spacing_m: radius_m,
+            rest: centers.clone(),
+            position: centers,
+            velocity: vec![[0.0; 3]; center_count],
+        };
+        let part = fluid_mesh_with_cancel(
+            &snapshot,
+            Selection::All,
+            FluidOptions {
+                smoothness: 0.5,
+                detail_m: Some(radius_m * 0.5),
+                radius_m: Some(radius_m * 1.2),
+                remove_below_m3: 0.0,
+            },
+            cancel,
+        )?;
+        if mesh
+            .triangles
+            .len()
+            .checked_add(part.triangles.len())
+            .is_none_or(|n| n > MAX_TRIANGLES)
+        {
+            return Err(ExportError::TooLarge);
+        }
+        mesh.components += part.components;
+        mesh.triangles.extend(part.triangles);
+        mesh.vertex_normals.extend(part.vertex_normals);
+    }
+    if mesh.triangles.is_empty() {
+        return Err(ExportError::EmptySurface);
+    }
+    Ok(FlowLineResult { mesh, dropped })
 }

@@ -1,0 +1,29 @@
+Running as unit: run-p528728-i13124803.scope; invocation ID: 5e858f97565341e49c713344bbcbb8fc
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+error[E0599]: no variant, associated function, or constant named `TrailStl` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/trail_e7.rs:92:93
+   |
+92 |     let first=destination.resolve_trail(&dir,"a take",range,TrailStyle::SweptVolume,Format::TrailStl).unwrap();
+   |                                                                                             ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `TrailStl` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/trail_e7.rs:95:94
+   |
+95 |     let second=destination.resolve_trail(&dir,"a take",range,TrailStyle::SweptVolume,Format::TrailStl).unwrap();
+   |                                                                                              ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `TrailStl` found for enum `Format` in the current scope
+   --> crates/sbf-app/tests/trail_e7.rs:100:87
+    |
+100 | ...ailStyle::FlowLines,Format::TrailStl).unwrap().file_name().unwrap(),"bad.stl");
+    |                                ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `TrailGlb` found for enum `Format` in the current scope
+   --> crates/sbf-app/tests/trail_e7.rs:101:84
+    |
+101 | ...ailStyle::FlowLines,Format::TrailGlb).unwrap().extension().is_some_and(|v|v=="glb"));
+    |                                ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+For more information about this error, try `rustc --explain E0599`.
+error: could not compile `sbf-app` (test "trail_e7") due to 4 previous errors
+warning: build failed, waiting for other jobs to finish...

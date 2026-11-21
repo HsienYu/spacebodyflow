@@ -1,0 +1,28 @@
+Running as unit: run-p566135-i13121540.scope; invocation ID: bc5631f72e524f189423137803befb90
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `release` profile [optimized] target(s) in 15.23s
+     Running tests/oracle_e7.rs (target/release/deps/oracle_e7-28a11cf7f3820217)
+
+running 1 test
+kind|smoothness/style|format|triangles|bytes|seconds|components|closed
+A|0.00|stl|1812764|90638284|12.944|824|ok
+A|0.00|ply|1812764|154085175|17.020|824|ok
+A|0.00|glb|1812764|130519776|8.570|824|ok
+A|0.65|stl|1352028|67601484|4.376|1|ok
+A|0.65|ply|1352028|114922615|5.794|1|ok
+A|0.65|glb|1352028|97346788|4.961|1|ok
+A|1.00|stl|1152416|57620884|3.746|1|ok
+test local_oracle_e7_table has been running for over 60 seconds
+A|1.00|ply|1152416|97955595|5.087|1|ok
+A|1.00|glb|1152416|82974724|4.575|1|ok
+B|swept|stl|1297040|64852084|4.364|1|ok
+B|swept|ply|1297040|110248635|6.244|1|ok
+B|swept|glb|1297040|93387652|5.476|1|ok
+B|flow-lines|stl|1546080|77304084|5.493|300|ok
+B|flow-lines|ply|1546080|131417035|7.119|300|ok
+B|flow-lines|glb|1546080|111318528|6.375|300|ok
+test local_oracle_e7_table ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 98.02s
+

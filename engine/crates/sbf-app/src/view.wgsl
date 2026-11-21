@@ -20,7 +20,7 @@ const CORNERS: array<vec2<f32>,6> = array<vec2<f32>,6>(vec2<f32>(-1.0,-1.0),vec2
     out.position=clip+vec4<f32>((corner*size+jitter)*2.0/camera.viewport*clip.w,0.0,0.0);
     out.local=corner;
     let near=clamp(10.0/max(clip.w,1.0),0.55,1.35);
-    out.color=vec4<f32>(mix(vec3<f32>(0.25,0.62,0.89),vec3<f32>(1.0,0.34,0.18),hot)*near,clamp(camera.dot_style.x*exp(-0.9*max(clip.w-8.0,0.0))+0.85*hot*hot*near,0.0,1.0));
+    out.color=vec4<f32>(mix(vec3<f32>(0.25,0.62,0.89),vec3<f32>(1.0,0.34,0.18),hot)*near,clamp(camera.dot_style.x*exp(-0.9*max(clip.w-8.0,0.0))+0.85*hot*hot*near,0.0,1.0)*mix(1.0,0.16,camera.dot_style.z));
     return out;
 }
 @fragment fn dot_fragment(input:VOut)->@location(0) vec4<f32> {

@@ -1,0 +1,19 @@
+Running as unit: run-p606040-i13243032.scope; invocation ID: 56ed9862490e4006bc6e611246f00bfc
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on build directory
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.81s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-946cb4e5ef32166a)
+
+running 7 tests
+test trail_cancel_halfway_leaves_no_file ... ignored, release-only mid-range cancellation check
+test trail_markers_keys_and_naming_respect_focus_and_order ... ok
+test trail_range_rejects_empty_reversed_and_outside_take ... ok
+test trail_destinations_follow_style_format_and_collision_rules ... ok
+test trail_replay_matches_seek_bitwise_without_changing_playhead ... ok
+test trail_builds_two_styles_and_cancel_leaves_no_partial_file ... ok
+test trail_repeated_range_produces_identical_stl_bytes ... ok
+
+test result: ok. 6 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.45s
+

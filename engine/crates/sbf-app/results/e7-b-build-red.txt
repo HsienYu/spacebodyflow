@@ -1,0 +1,25 @@
+Running as unit: run-p526380-i13177053.scope; invocation ID: fb11bda6eced4c3699738cf5961f2417
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+error[E0432]: unresolved imports `sbf_app::TrailOptions`, `sbf_app::TrailStyle`, `sbf_app::trail_mesh`, `sbf_app::export_trail_to_path`
+ --> crates/sbf-app/tests/trail_e7.rs:1:108
+  |
+1 | ...il_default_path, TrailOptions, TrailStyle, trail_mesh, export_trail_to_path};
+  |                     ^^^^^^^^^^^^  ^^^^^^^^^^  ^^^^^^^^^^  ^^^^^^^^^^^^^^^^^^^^ no `export_trail_to_path` in the root
+  |                     |             |           |
+  |                     |             |           no `trail_mesh` in the root
+  |                     |             no `TrailStyle` in the root
+  |                     no `TrailOptions` in the root
+  |
+help: a similar name exists in the module
+  |
+1 - use sbf_app::{TrailRange, TrailMarkers, RangeAction, range_key_action, replay_sampled, trail_default_path, TrailOptions, TrailStyle, trail_mesh, export_trail_to_path};
+1 + use sbf_app::{TrailRange, TrailMarkers, RangeAction, range_key_action, replay_sampled, trail_default_path, FluidOptions, TrailStyle, trail_mesh, export_trail_to_path};
+  |
+help: a similar name exists in the module
+  |
+1 - use sbf_app::{TrailRange, TrailMarkers, RangeAction, range_key_action, replay_sampled, trail_default_path, TrailOptions, TrailStyle, trail_mesh, export_trail_to_path};
+1 + use sbf_app::{TrailRange, TrailMarkers, RangeAction, range_key_action, replay_sampled, trail_default_path, TrailOptions, TrailStyle, trail_mesh, export_to_path};
+  |
+
+For more information about this error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "trail_e7") due to 1 previous error

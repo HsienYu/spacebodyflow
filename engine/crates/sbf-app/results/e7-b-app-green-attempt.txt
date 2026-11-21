@@ -1,0 +1,25 @@
+Running as unit: run-p518372-i13136820.scope; invocation ID: 74d631fc2f2c447a82a836d48690ae51
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.77s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-946cb4e5ef32166a)
+
+running 3 tests
+test trail_range_rejects_empty_reversed_and_outside_take ... ok
+test trail_markers_keys_and_naming_respect_focus_and_order ... ok
+test trail_replay_matches_seek_bitwise_without_changing_playhead ... FAILED
+
+failures:
+
+---- trail_replay_matches_seek_bitwise_without_changing_playhead stdout ----
+
+thread 'trail_replay_matches_seek_bitwise_without_changing_playhead' (519056) panicked at crates/sbf-app/tests/trail_e7.rs:10:44:
+called `Result::unwrap()` on an `Err` value: "initial position outside volume"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    trail_replay_matches_seek_bitwise_without_changing_playhead
+
+test result: FAILED. 2 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p sbf-app --test trail_e7`

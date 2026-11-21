@@ -434,24 +434,10 @@ impl Renderer {
     ) -> f64 {
         let start = Instant::now();
         self.upload(dots);
-        self.queue.write_buffer(
-            &self.camera_buffer,
-            0,
-            bytemuck::bytes_of(&camera_uniform(
-                &camera,
-                self.width,
-                self.height,
-                DotStyle {
-                    rest_opacity: if self.mesh_buffer.is_some() {
-                        style.rest_opacity * 0.25
-                    } else {
-                        style.rest_opacity
-                    },
-                    ..style
-                },
-                volume,
-            )),
-        );
+        let mut uniform = camera_uniform(&camera, self.width, self.height, style, volume);
+        uniform.dot_style[2] = if self.mesh_buffer.is_some() { 1.0 } else { 0.0 };
+        self.queue
+            .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&uniform));
         let lines = scene_lines(caps, volume, marker);
         let line_buf = self
             .device

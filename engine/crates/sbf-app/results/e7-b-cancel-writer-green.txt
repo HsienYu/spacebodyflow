@@ -1,0 +1,10 @@
+Running as unit: run-p641936-i13220968.scope; invocation ID: 72b0ffae84e24ecb97356bfbb24deb35
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.52s
+     Running unittests src/lib.rs (target/debug/deps/sbf_app-3743126a7ebba291)
+
+running 1 test
+test cancel_writer_tests::cancelled_writer_returns_from_write_all ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

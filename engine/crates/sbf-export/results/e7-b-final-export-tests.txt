@@ -1,0 +1,14 @@
+Running as unit: run-p606039-i13215056.scope; invocation ID: aefaf5aa76fd46b39391485167342f46
+    Blocking waiting for file lock on package cache
+    Blocking waiting for file lock on package cache
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.33s
+     Running tests/trail_e7.rs (target/debug/deps/trail_e7-71d0ba0cfebaedb5)
+
+running 3 tests
+test flow_tubes_reject_hostile_options ... ok
+test flow_tubes_skip_stationary_sample_segments_without_degenerate_output ... ok
+test flow_tubes_are_closed_capped_and_capped_in_count ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+

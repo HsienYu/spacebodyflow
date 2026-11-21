@@ -1,0 +1,7 @@
+Running as unit: run-p641414-i13255946.scope; invocation ID: e4210dbaa2a64193ad49b0dc726c7c57
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+     Running unittests src/lib.rs (target/debug/deps/sbf_app-3743126a7ebba291)
+
+running 1 test
+exit=124
