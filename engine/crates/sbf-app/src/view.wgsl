@@ -36,3 +36,16 @@ struct LOut { @builtin(position) position:vec4<f32>, @location(0) color:vec4<f32
     return out;
 }
 @fragment fn line_fragment(input:LOut)->@location(0) vec4<f32> { return input.color; }
+struct MeshIn { @location(0) pos: vec4<f32>, @location(1) normal: vec4<f32> }
+struct MeshOut { @builtin(position) position: vec4<f32>, @location(0) normal: vec3<f32> }
+@vertex fn mesh_vertex(input:MeshIn)->MeshOut {
+    var out:MeshOut;
+    out.position=camera.view_proj*vec4<f32>(input.pos.xyz,1.0);
+    out.normal=input.normal.xyz;
+    return out;
+}
+@fragment fn mesh_fragment(input:MeshOut)->@location(0) vec4<f32> {
+    let light=normalize(vec3<f32>(0.4,0.8,0.5));
+    let shade=0.42+0.58*max(dot(normalize(input.normal),light),0.0);
+    return vec4<f32>(vec3<f32>(0.16,0.72,0.88)*shade,0.94);
+}

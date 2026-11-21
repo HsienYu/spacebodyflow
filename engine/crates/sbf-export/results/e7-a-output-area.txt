@@ -1,0 +1,13 @@
+Running as unit: run-p496673-i13053348.scope; invocation ID: 98a7b93fd1fe4915aeaea4ab10093854
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
+     Running tests/fluid_e7.rs (target/debug/deps/fluid_e7-5de7468279a7d04e)
+
+running 4 tests
+test fluid_options_reject_hostile_values_before_allocation ... ok
+test fluid_single_dot_is_closed_near_analytic_iso_sphere ... ok
+test fluid_formats_share_the_mesh_and_keep_units ... ok
+test fluid_smoothness_merges_close_dots_and_remove_small_pieces_drops_islands ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.88s
+

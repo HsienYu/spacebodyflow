@@ -4,6 +4,8 @@
 use std::fmt;
 use std::io::{self, Write};
 
+pub mod fluid;
+
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub volume_size_m: [f32; 3],
@@ -19,6 +21,7 @@ pub enum ExportError {
     InvalidOption(&'static str),
     EmptySelection,
     EmptySurface,
+    Cancelled,
     TooLarge,
     Io(io::Error),
 }
@@ -29,6 +32,7 @@ impl fmt::Display for ExportError {
             Self::InvalidOption(s) => write!(f, "invalid export option: {s}"),
             Self::EmptySelection => write!(f, "no dots selected for export"),
             Self::EmptySurface => write!(f, "surface has no triangles"),
+            Self::Cancelled => write!(f, "export cancelled"),
             Self::TooLarge => write!(f, "export exceeds format or memory limits"),
             Self::Io(e) => write!(f, "export write failed: {e}"),
         }

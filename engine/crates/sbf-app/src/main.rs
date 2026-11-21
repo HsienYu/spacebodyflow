@@ -1,7 +1,7 @@
 mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
-    AppState, ExportDestination, ExportOptions, Format, Geometry, Shuttle, TakeEntry,
+    AppState, ExportDestination, ExportOptions, Format, Geometry, PreviewQueue, Shuttle, TakeEntry,
     TransportAction, TransportKey, ViewGesture,
     calibration::{
         CalibrationResult, Click, ClickSession, Frame, MarksTable, PreviewPhase, PreviewSession,
@@ -20,6 +20,7 @@ use sbf_core::{
     pose::{Joint, Packet, Space, UdpPoseReceiver},
     settings::{FIXED_DT, PlacementMode, Settings, SimMode},
 };
+use std::hash::{Hash, Hasher};
 use std::os::unix::process::CommandExt;
 use std::{
     fs,
@@ -46,6 +47,9 @@ fn main() -> Result<(), String> {
     }
     if args.len() == 3 && args[1] == "--screenshot-e5" {
         return screenshots_e5(PathBuf::from(&args[2]));
+    }
+    if args.len() == 3 && args[1] == "--screenshot-e7" {
+        return screenshots_e7(PathBuf::from(&args[2]));
     }
     let mut cam_a = None;
     let mut cam_b = None;
@@ -735,6 +739,67 @@ fn screenshots_e5(dir: PathBuf) -> Result<(), String> {
     )?;
     Ok(())
 }
+fn screenshots_e7(dir: PathBuf) -> Result<(), String> {
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    let storage = DataStore::open(dir.join("data"), dir.join("config.json"), false)?;
+    let oracle = std::env::var_os("SBF_E7_TAKE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| {
+                PathBuf::from(home)
+                    .join(".local/share/spacebodyflow-oracle/20261121T135506-371616000Z.sbftake")
+            })
+        });
+    let mut state = AppState::new(Settings::default())?;
+    if let Some(path) = oracle.filter(|p| p.exists()) {
+        state.open_take_bytes(&fs::read(&path).map_err(|e| e.to_string())?)?;
+        state.timeline.as_mut().unwrap().seek_seconds(2.0)?;
+    } else {
+        let mut settings = Settings::default();
+        settings.spacing_m = 0.2;
+        state = AppState::new(settings)?;
+        for _ in 0..120 {
+            state
+                .engine
+                .step_synthetic(state.engine.step_index() as f32 * FIXED_DT);
+        }
+    }
+    let dots = render::dots(
+        state
+            .timeline
+            .as_ref()
+            .map(|t| t.lattice())
+            .unwrap_or(state.engine.lattice()),
+    );
+    let mut renderer = pollster::block_on(Renderer::new(1280, 800, &dots, None))?;
+    let mut app = App::new(state, storage);
+    app.receiver = None;
+    app.preview_shape = true;
+    app.export_options.format = Format::FluidStl;
+    app.selected_take = "sample take".into();
+    app.camera.distance = 7.0;
+    for (smoothness, name) in [
+        (0.0, "fluid-smoothness-0.png"),
+        (0.65, "fluid-smoothness-default.png"),
+        (1.0, "fluid-smoothness-1.png"),
+    ] {
+        app.export_options.fluid.smoothness = smoothness;
+        let mesh = sbf_export::fluid::fluid_mesh(
+            &app.state.snapshot(),
+            app.export_options.selection(),
+            app.export_options.fluid,
+        )
+        .map_err(|e| e.to_string())?;
+        renderer.set_preview_mesh(smoothness.to_bits() as u64 + 1, Some(&mesh));
+        app.status = format!(
+            "Fluid surface | Smoothness {smoothness:.2} | {} triangles",
+            mesh.triangles.len()
+        );
+        screenshot_app(&mut renderer, &mut app, &dir.join(name), "Display")?;
+    }
+    Ok(())
+}
 fn metric_option(
     ui: &mut egui::Ui,
     label: &str,
@@ -805,6 +870,8 @@ struct App {
     recent: Vec<PathBuf>,
     take_entries: Vec<TakeEntry>,
     export_options: ExportOptions,
+    preview_shape: bool,
+    preview: PreviewQueue,
     export_destination: ExportDestination,
     last_export: Option<PathBuf>,
     export_rx: Option<mpsc::Receiver<Result<String, String>>>,
@@ -885,6 +952,8 @@ impl App {
             recent,
             take_entries,
             export_options,
+            preview_shape: false,
+            preview: PreviewQueue::default(),
             export_destination: ExportDestination::default(),
             last_export: None,
             export_rx: None,
@@ -1372,6 +1441,9 @@ impl App {
                         (Format::Glb, "glTF"),
                         (Format::StlCubes, "STL cubes"),
                         (Format::StlSurface, "STL surface"),
+                        (Format::FluidStl, "Fluid surface STL"),
+                        (Format::FluidPly, "Fluid surface PLY"),
+                        (Format::FluidGlb, "Fluid surface glTF"),
                     ] {
                         ui.selectable_value(&mut self.export_options.format, f, label);
                     }
@@ -1391,8 +1463,22 @@ impl App {
                     self.open_external(&path, true);
                 }
             }
-            egui::CollapsingHeader::new("Options").show(ui, |ui| {
+            egui::CollapsingHeader::new("Options").default_open(true).show(ui, |ui| {
                 ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
+                if matches!(self.export_options.format, Format::FluidStl | Format::FluidPly | Format::FluidGlb) {
+                    ui.add(egui::Slider::new(&mut self.export_options.fluid.smoothness, 0.0..=1.0).text("Smoothness"));
+                    ui.checkbox(&mut self.preview_shape, "Preview shape");
+                    let spacing = self.state.timeline.as_ref().map(|t| t.take().settings.spacing_m).unwrap_or(self.state.engine.settings().spacing_m);
+                    let mut detail = self.export_options.fluid.detail_m.unwrap_or(spacing * 0.25);
+                    if ui.add(egui::Slider::new(&mut detail, spacing * 0.1..=spacing).text("Detail (m)")).changed() {
+                        self.export_options.fluid.detail_m = Some(detail);
+                    }
+                    ui.add(egui::DragValue::new(&mut self.export_options.fluid.remove_below_m3).speed(0.00001).range(0.0..=1.0).prefix("Remove small pieces < ").suffix(" m³"));
+                    ui.small(format!("Cell size: {:.3} m", detail));
+                    if self.preview.is_busy() { ui.spinner(); ui.small("Computing shape…"); }
+                    if let Some(mesh) = self.preview.mesh() { ui.small(format!("Estimated triangles: {} (exact preview mesh)", mesh.triangles.len())); }
+                    if let Some(error) = self.preview.error() { ui.colored_label(egui::Color32::RED, error); }
+                }
                 if matches!(self.export_options.format, Format::Ply | Format::Glb) {
                     ui.horizontal(|ui| {
                         ui.label("Geometry:");
@@ -1698,6 +1784,70 @@ impl App {
             let _ = tx.send(result);
         });
     }
+    fn update_preview(&mut self, now: Instant) {
+        if !matches!(
+            self.export_options.format,
+            Format::FluidStl | Format::FluidPly | Format::FluidGlb
+        ) {
+            if self.preview.key().is_some() {
+                self.preview.clear();
+            }
+            return;
+        }
+        let step = self
+            .state
+            .timeline
+            .as_ref()
+            .map(|t| t.step_index())
+            .unwrap_or(self.state.engine.step_index() / 60 * 60);
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.selected_take.hash(&mut hasher);
+        self.state.timeline.is_some().hash(&mut hasher);
+        step.hash(&mut hasher);
+        self.export_options.displaced_only.hash(&mut hasher);
+        self.export_options
+            .threshold_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .smoothness
+            .to_bits()
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .detail_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .radius_m
+            .map(f32::to_bits)
+            .hash(&mut hasher);
+        self.export_options
+            .fluid
+            .remove_below_m3
+            .to_bits()
+            .hash(&mut hasher);
+        let key = hasher.finish();
+        if self.preview.key() != Some(key) {
+            let snapshot = self.state.snapshot();
+            let selection = self.export_options.selection();
+            let options = self.export_options.fluid;
+            let now_ms = now.duration_since(self.clock_origin).as_millis() as u64;
+            self.preview.request(key, now_ms, move |cancel| {
+                sbf_export::fluid::fluid_mesh_with_cancel(
+                    &snapshot,
+                    selection,
+                    options,
+                    Some(cancel),
+                )
+                .map_err(|e| e.to_string())
+            });
+        }
+        self.preview
+            .poll(now.duration_since(self.clock_origin).as_millis() as u64);
+    }
     fn frame(&mut self) {
         let now = Instant::now();
         if let Some(s) = &mut self.supervisor {
@@ -1768,6 +1918,7 @@ impl App {
                 self.status = e;
             }
         }
+        self.update_preview(now);
         if now.duration_since(self.stats_at) >= Duration::from_secs(1) {
             let secs = now.duration_since(self.stats_at).as_secs_f32();
             self.packet_rate = (self.accepted - self.last_stats_packets) as f32 / secs;
@@ -1815,6 +1966,14 @@ impl App {
         let scale = window.scale_factor() as f32;
         let jobs = ctx.tessellate(output.shapes, scale);
         let r = self.renderer.as_mut().unwrap();
+        r.set_preview_mesh(
+            self.preview.generation(),
+            if self.preview_shape {
+                self.preview.mesh()
+            } else {
+                None
+            },
+        );
         let ui = self.egui_renderer.as_mut().unwrap();
         for (id, deltas) in &output.textures_delta.set {
             for delta in deltas {

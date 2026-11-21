@@ -1,0 +1,76 @@
+Running as unit: run-p488682-i13052992.scope; invocation ID: bd1e35de806c481fa443c815f6e1476c
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+error[E0432]: unresolved import `sbf_app::PreviewQueue`
+  --> crates/sbf-app/tests/fluid_e7.rs:34:9
+   |
+34 |     use sbf_app::PreviewQueue;
+   |         ^^^^^^^^^------------
+   |                  |
+   |                  no `PreviewQueue` in the root
+
+error[E0599]: no variant, associated function, or constant named `FluidStl` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:10:28
+   |
+10 |     for format in [Format::FluidStl, Format::FluidPly, Format::FluidGlb] {
+   |                            ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidPly` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:10:46
+   |
+10 |     for format in [Format::FluidStl, Format::FluidPly, Format::FluidGlb] {
+   |                                              ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidGlb` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:10:64
+   |
+10 |     for format in [Format::FluidStl, Format::FluidPly, Format::FluidGlb] {
+   |                                                                ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0609]: no field `fluid` on type `ExportOptions`
+  --> crates/sbf-app/tests/fluid_e7.rs:13:17
+   |
+13 |         options.fluid.detail_m = Some(0.02);
+   |                 ^^^^^ unknown field
+   |
+   = note: available fields are: `format`, `displaced_only`, `threshold_m`, `cube_edge_m`, `surface_radius_m` ... and 3 others
+
+error[E0599]: no variant, associated function, or constant named `FluidStl` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:20:21
+   |
+20 |             Format::FluidStl => assert_eq!(bytes.len(), 84 + counts.triangles*50),
+   |                     ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidPly` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:21:21
+   |
+21 |             Format::FluidPly => assert!(String::from_utf8_lossy(&bytes[..250]).contains("element face")),
+   |                     ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidGlb` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:22:21
+   |
+22 |             Format::FluidGlb => assert_eq!(&bytes[..4], b"glTF"),
+   |                     ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidStl` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:27:24
+   |
+27 |     assert_eq!(Format::FluidStl.extension(), "stl");
+   |                        ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidPly` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:28:24
+   |
+28 |     assert_eq!(Format::FluidPly.extension(), "ply");
+   |                        ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+error[E0599]: no variant, associated function, or constant named `FluidGlb` found for enum `Format` in the current scope
+  --> crates/sbf-app/tests/fluid_e7.rs:29:24
+   |
+29 |     assert_eq!(Format::FluidGlb.extension(), "glb");
+   |                        ^^^^^^^^ variant, associated function, or constant not found in `Format`
+
+Some errors have detailed explanations: E0432, E0599, E0609.
+For more information about an error, try `rustc --explain E0432`.
+error: could not compile `sbf-app` (test "fluid_e7") due to 11 previous errors
+warning: build failed, waiting for other jobs to finish...

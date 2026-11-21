@@ -4,11 +4,19 @@ use sbf_core::{
     pose::Space,
     settings::{PlacementMode, Settings},
 };
+use sbf_export::fluid::{
+    FluidMesh, FluidOptions, fluid_mesh, write_fluid_glb, write_fluid_ply, write_fluid_stl,
+};
 use sbf_export::{CubeOptions, ExportCounts, Selection, Snapshot, SurfaceOptions, SurfaceStyle};
 use std::{
     fs::{self, OpenOptions},
     io::Cursor,
     path::{Component, Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
 };
 
 pub mod calibration;
@@ -402,6 +410,9 @@ pub enum Format {
     Glb,
     StlCubes,
     StlSurface,
+    FluidStl,
+    FluidPly,
+    FluidGlb,
 }
 impl Format {
     pub fn label(self) -> &'static str {
@@ -410,12 +421,15 @@ impl Format {
             Self::Glb => "glb",
             Self::StlCubes => "stl-cubes",
             Self::StlSurface => "stl-surface",
+            Self::FluidStl => "fluid-stl",
+            Self::FluidPly => "fluid-ply",
+            Self::FluidGlb => "fluid-glb",
         }
     }
     pub fn extension(self) -> &'static str {
         match self {
-            Self::Ply => "ply",
-            Self::Glb => "glb",
+            Self::Ply | Self::FluidPly => "ply",
+            Self::Glb | Self::FluidGlb => "glb",
             _ => "stl",
         }
     }
@@ -430,6 +444,7 @@ pub struct ExportOptions {
     pub iso_level: f32,
     pub blocky: bool,
     pub geometry: Geometry,
+    pub fluid: FluidOptions,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Geometry {
@@ -448,6 +463,7 @@ impl Default for ExportOptions {
             iso_level: 0.0,
             blocky: false,
             geometry: Geometry::Cubes,
+            fluid: FluidOptions::default(),
         }
     }
 }
@@ -535,6 +551,111 @@ pub fn export_status(format: Format, counts: ExportCounts, size: u64, path: &Pat
         size,
         path.display()
     )
+}
+
+type PreviewBuild = Box<dyn FnOnce(&AtomicBool) -> Result<FluidMesh, String> + Send>;
+struct PendingPreview {
+    ready_ms: u64,
+    job: PreviewBuild,
+}
+struct ActivePreview {
+    cancel: Arc<AtomicBool>,
+    result: mpsc::Receiver<Result<FluidMesh, String>>,
+}
+/// Debounced background mesh generation. Stale workers are cancelled and their
+/// result channels dropped, so only the latest request can become visible.
+#[derive(Default)]
+pub struct PreviewQueue {
+    key: Option<u64>,
+    generation: u64,
+    pending: Option<PendingPreview>,
+    active: Option<ActivePreview>,
+    mesh: Option<FluidMesh>,
+    error: Option<String>,
+}
+impl PreviewQueue {
+    pub fn key(&self) -> Option<u64> {
+        self.key
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+    pub fn mesh(&self) -> Option<&FluidMesh> {
+        self.mesh.as_ref()
+    }
+    pub fn error(&self) -> Option<&str> {
+        self.error.as_deref()
+    }
+    pub fn is_busy(&self) -> bool {
+        self.pending.is_some() || self.active.is_some()
+    }
+    pub fn clear(&mut self) {
+        if let Some(active) = self.active.take() {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+        self.pending = None;
+        self.key = None;
+        self.mesh = None;
+        self.error = None;
+        self.generation = self.generation.wrapping_add(1);
+    }
+    pub fn request(
+        &mut self,
+        key: u64,
+        now_ms: u64,
+        job: impl FnOnce(&AtomicBool) -> Result<FluidMesh, String> + Send + 'static,
+    ) {
+        if self.key == Some(key) {
+            return;
+        }
+        if let Some(active) = self.active.take() {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+        self.key = Some(key);
+        self.generation = self.generation.wrapping_add(1);
+        self.pending = Some(PendingPreview {
+            ready_ms: now_ms.saturating_add(150),
+            job: Box::new(job),
+        });
+        self.mesh = None;
+        self.error = None;
+    }
+    pub fn poll(&mut self, now_ms: u64) {
+        if let Some(active) = &self.active {
+            match active.result.try_recv() {
+                Ok(Ok(mesh)) => {
+                    self.mesh = Some(mesh);
+                    self.active = None;
+                }
+                Ok(Err(e)) => {
+                    self.error = Some(e);
+                    self.active = None;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.error = Some("Preview worker disconnected".into());
+                    self.active = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+        if self.pending.as_ref().is_some_and(|p| now_ms >= p.ready_ms) {
+            let pending = self.pending.take().unwrap();
+            let cancel = Arc::new(AtomicBool::new(false));
+            let worker_cancel = cancel.clone();
+            let (tx, result) = mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tx.send((pending.job)(&worker_cancel));
+            });
+            self.active = Some(ActivePreview { cancel, result });
+        }
+    }
+}
+impl Drop for PreviewQueue {
+    fn drop(&mut self) {
+        if let Some(active) = &self.active {
+            active.cancel.store(true, Ordering::Relaxed);
+        }
+    }
 }
 #[derive(Default)]
 pub struct ExportDestination {
@@ -687,6 +808,14 @@ pub fn export_to_path(
             },
             &mut f,
         ),
+        Format::FluidStl | Format::FluidPly | Format::FluidGlb => {
+            fluid_mesh(s, o.selection(), o.fluid).and_then(|mesh| match o.format {
+                Format::FluidStl => write_fluid_stl(&mesh, &mut f),
+                Format::FluidPly => write_fluid_ply(&mesh, &mut f),
+                Format::FluidGlb => write_fluid_glb(&mesh, &mut f),
+                _ => unreachable!(),
+            })
+        }
     };
     match result {
         Ok(counts) => {
