@@ -1,0 +1,24 @@
+Running as unit: run-p263909-i12894442.scope; invocation ID: 87c2f6be35d34b04b3e2b3906ed5e480
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.41s
+     Running tests/core.rs (target/debug/deps/core-f7f9a618a1c96523)
+
+running 15 tests
+test contract_defaults ... ok
+test explicit_align_still_overrides_a_saved_center_until_source_restart ... ok
+test opening_take_restores_initial_frame_and_play_matches_seek ... ok
+test pose_rejects_hostile_packets_and_tracks_velocity ... ok
+test free_align_locked_camera_and_synthetic ... ok
+test recording_refuses_grid_change_and_take_rejects_corruption ... ok
+test recording_starts_at_rest_and_reset_preserves_settings ... ok
+test saved_center_loads_old_json_and_rejects_invalid_offsets ... ok
+test record_seek_and_timeline_are_exact_in_both_modes ... ok
+test settings_validation_and_json ... ok
+test take_round_trip_carries_saved_center ... ok
+test saved_center_survives_new_tracker_and_clearing_restores_auto_align ... ok
+test version_one_take_still_loads_without_a_saved_center ... ok
+test udp_receiver_keeps_latest_and_counts_rejections ... ok
+test lattice_geometry_modes_and_parallel_identity ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.18s
+

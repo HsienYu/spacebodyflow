@@ -377,11 +377,22 @@ impl Engine {
         if self.recording.is_some() {
             return Err("already recording".into());
         }
+        self.reset_dots()?;
         self.recording = Some(Take {
             settings: self.settings.clone(),
             steps: Vec::new(),
             keyframes: vec![Keyframe::capture(0, true, &self.lattice)],
         });
+        Ok(())
+    }
+    /// Clear dot motion without changing settings, placement, or the pose tracker.
+    pub fn reset_dots(&mut self) -> Result<(), String> {
+        if self.recording.is_some() {
+            return Err("Stop recording before resetting dots".into());
+        }
+        self.lattice = Lattice::new(&self.settings)?;
+        self.influencers.clear();
+        self.last_pose_step = None;
         Ok(())
     }
     pub fn stop_recording(&mut self) -> Result<Take, String> {
@@ -450,7 +461,8 @@ pub struct Timeline {
 impl Timeline {
     pub fn new(take: Take) -> Result<Self, String> {
         take.validate()?;
-        let lattice = Lattice::new(&take.settings)?;
+        let mut lattice = Lattice::new(&take.settings)?;
+        take.keyframes[0].restore(&mut lattice)?;
         Ok(Self {
             take,
             lattice,

@@ -1,0 +1,21 @@
+Running as unit: run-p292845-i12880152.scope; invocation ID: 349c6ad9bf9242658527a7ce96f36c94
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.38s
+     Running tests/app_logic.rs (target/debug/deps/app_logic-5560d171b6902fa5)
+
+running 1 test
+oracle surface: Err(InvalidOption("degenerate triangle at output precision")), bytes=20554284
+
+thread 'local_oracle_surface_export' (292965) panicked at crates/sbf-app/tests/app_logic.rs:215:12:
+called `Result::unwrap()` on an `Err` value: InvalidOption("degenerate triangle at output precision")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test local_oracle_surface_export ... FAILED
+
+failures:
+
+failures:
+    local_oracle_surface_export
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 0.85s
+
+error: test failed, to rerun pass `-p sbf-app --test app_logic`

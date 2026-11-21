@@ -1,0 +1,37 @@
+Running as unit: run-p301160-i12896064.scope; invocation ID: b1f2f0dbc78c4ab38e09e9971f682be2
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.10s
+     Running tests/app_logic.rs (target/debug/deps/app_logic-5560d171b6902fa5)
+
+running 1 test
+format geometry selection dots vertices triangles bytes result
+Ply Cubes displaced 10891 261384 130692 9018009 ok (-)
+Ply Cubes all 29791 714984 357492 24667209 ok (-)
+Ply Points displaced 10891 10891 0 305149 ok (-)
+Ply Points all 29791 29791 0 834349 ok (-)
+Glb Cubes displaced 10891 261384 130692 7842296 ok (-)
+Glb Cubes all 29791 714984 357492 21450296 ok (-)
+Glb Points displaced 10891 10891 0 262000 ok (-)
+Glb Points all 29791 29791 0 715588 ok (-)
+StlCubes Cubes displaced 10891 392076 130692 6534684 ok (-)
+StlCubes Cubes all 29791 1072476 357492 17874684 ok (-)
+STL directed-edge check: 440236 triangles, 0 unmatched directed edges
+StlSurface Cubes displaced 10891 1320708 440236 22011884 ok (smooth)
+STL directed-edge check: 143584 triangles, 133728 unmatched directed edges
+
+thread 'local_oracle_surface_export' (302855) panicked at crates/sbf-app/tests/app_logic.rs:286:5:
+assertion `left == right` failed
+  left: 133728
+ right: 0
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test local_oracle_surface_export ... FAILED
+
+failures:
+
+failures:
+    local_oracle_surface_export
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 11 filtered out; finished in 13.43s
+
+error: test failed, to rerun pass `-p sbf-app --test app_logic`

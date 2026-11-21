@@ -1,0 +1,29 @@
+Running as unit: run-p389653-i12974073.scope; invocation ID: 5c59b07f94da4697b325d58e3a59493d
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.64s
+     Running tests/app_logic.rs (target/debug/deps/app_logic-5560d171b6902fa5)
+
+running 1 test
+format geometry selection dots vertices triangles bytes result
+Ply Cubes displaced 10891 261384 130692 9018009 ok (-)
+Ply Cubes all 29791 714984 357492 24667209 ok (-)
+Ply Points displaced 10891 10891 0 305149 ok (-)
+Ply Points all 29791 29791 0 834349 ok (-)
+Glb Cubes displaced 10891 261384 130692 7842296 ok (-)
+Glb Cubes all 29791 714984 357492 21450296 ok (-)
+Glb Points displaced 10891 10891 0 262000 ok (-)
+Glb Points all 29791 29791 0 715588 ok (-)
+StlCubes Cubes displaced 10891 392076 130692 6534684 ok (-)
+StlCubes Cubes all 29791 1072476 357492 17874684 ok (-)
+STL directed-edge check: 440236 triangles, 0 unmatched directed edges
+StlSurface Cubes displaced 10891 1320708 440236 22011884 ok (smooth)
+STL directed-edge check: 143584 triangles, 0 unmatched directed edges
+StlSurface Cubes displaced 10891 430752 143584 7179284 ok (blocky)
+STL directed-edge check: 453348 triangles, 0 unmatched directed edges
+StlSurface Cubes all 29791 1360044 453348 22667484 ok (smooth)
+STL directed-edge check: 137088 triangles, 0 unmatched directed edges
+StlSurface Cubes all 29791 411264 137088 6854484 ok (blocky)
+test local_oracle_surface_export ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 12 filtered out; finished in 28.68s
+

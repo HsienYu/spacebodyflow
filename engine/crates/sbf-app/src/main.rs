@@ -1,20 +1,20 @@
 mod render;
 use render::{Camera, DotStyle, Renderer};
 use sbf_app::{
-    AppState, ExportOptions, Format, Shuttle, TakeEntry, TransportAction, TransportKey,
-    ViewGesture,
+    AppState, ExportDestination, ExportOptions, Format, Geometry, Shuttle, TakeEntry,
+    TransportAction, TransportKey, ViewGesture,
     calibration::{
         CalibrationResult, Click, ClickSession, Frame, MarksTable, PreviewPhase, PreviewSession,
         apply_preview_zoom, parse_results,
     },
     center::{CenterPhase, CenterSampler},
-    dancer_position_label, default_export_path, draw_view_controls, export_to_path,
-    input_space_label, key_action, list_takes, load_settings, packet_age_label, save_settings,
+    dancer_position_label, draw_view_controls, export_status, export_to_path, input_space_label,
+    key_action, list_takes, load_settings, packet_age_label, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
     storage::{
         DataStore, external_open_command, import_old_takes, list_all_takes, migrate_settings,
     },
-    take_label,
+    take_label, view_mode_label,
 };
 use sbf_core::{
     pose::{Joint, Packet, Space, UdpPoseReceiver},
@@ -560,7 +560,7 @@ fn screenshots(dir: PathBuf) -> Result<(), String> {
         "Exported {} dots, {} vertices, {} triangles, {} bytes",
         counts.dots, counts.vertices, counts.triangles, size
     );
-    app.export_path = out.display().to_string();
+    app.export_destination.show_written(&out);
     app.show_dancer = false;
     screenshot_app(
         &mut renderer,
@@ -805,7 +805,7 @@ struct App {
     recent: Vec<PathBuf>,
     take_entries: Vec<TakeEntry>,
     export_options: ExportOptions,
-    export_path: String,
+    export_destination: ExportDestination,
     last_export: Option<PathBuf>,
     export_rx: Option<mpsc::Receiver<Result<String, String>>>,
     window: Option<Arc<Window>>,
@@ -885,7 +885,7 @@ impl App {
             recent,
             take_entries,
             export_options,
-            export_path: String::new(),
+            export_destination: ExportDestination::default(),
             last_export: None,
             export_rx: None,
             window: None,
@@ -942,7 +942,7 @@ impl App {
                     source.set_log_dir(self.storage.logs());
                 }
                 self.data_folder_draft = self.storage.root().display().to_string();
-                self.export_path.clear();
+                self.export_destination.clear();
                 self.last_export = None;
                 self.refresh_takes();
                 self.status = match settings_copy {
@@ -1393,6 +1393,14 @@ impl App {
             }
             egui::CollapsingHeader::new("Options").show(ui, |ui| {
                 ui.checkbox(&mut self.export_options.displaced_only, "Displaced only");
+                if matches!(self.export_options.format, Format::Ply | Format::Glb) {
+                    ui.horizontal(|ui| {
+                        ui.label("Geometry:");
+                        ui.selectable_value(&mut self.export_options.geometry, Geometry::Cubes, "Cubes");
+                        ui.selectable_value(&mut self.export_options.geometry, Geometry::Points, "Points");
+                    });
+                    ui.small("Points are for point-cloud tools (Blender geometry nodes, CloudCompare); they do not preview in Quick Look.");
+                }
                 ui.checkbox(&mut self.export_options.blocky, "Blocky surface");
                 let spacing = self
                     .state
@@ -1426,7 +1434,10 @@ impl App {
                     egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99).text("Iso"),
                 );
                 ui.label("Destination:");
-                ui.text_edit_singleline(&mut self.export_path);
+                let mut shown = self.export_destination.display().to_owned();
+                if ui.text_edit_singleline(&mut shown).changed() {
+                    self.export_destination.user_typed(&shown);
+                }
             });
         });
         if !self.selected_take.is_empty() {
@@ -1436,6 +1447,14 @@ impl App {
     }
     fn view_with_center_overlay(&mut self, ui: &mut egui::Ui, now: Instant) {
         let view = draw_view_controls(ui, &mut self.camera);
+        let mode = view_mode_label(self.state.timeline.as_ref(), &self.selected_take);
+        ui.painter().text(
+            view.left_top() + egui::vec2(12.0, 12.0),
+            egui::Align2::LEFT_TOP,
+            mode,
+            egui::FontId::proportional(20.0),
+            egui::Color32::WHITE,
+        );
         let label = match self.center_sampler.phase() {
             CenterPhase::Countdown => Some(format!(
                 "Set center in {}",
@@ -1630,34 +1649,36 @@ impl App {
         }
         let snapshot = self.state.snapshot();
         let options = self.export_options.clone();
-        let p = if self.export_path.is_empty() {
-            let dir = match self.storage.ensure_exports() {
-                Ok(dir) => dir,
-                Err(e) => {
-                    self.status = e;
-                    return;
-                }
-            };
-            let name = self
-                .recent
-                .first()
-                .and_then(|p| p.file_stem())
+        let dir = match self.storage.ensure_exports() {
+            Ok(dir) => dir,
+            Err(e) => {
+                self.status = e;
+                return;
+            }
+        };
+        let name = if self.state.timeline.is_some() {
+            PathBuf::from(&self.selected_take)
+                .file_stem()
                 .and_then(|v| v.to_str())
-                .unwrap_or("live");
-            let sec = self
-                .state
-                .timeline
-                .as_ref()
-                .map(|t| t.step_index() as f64 / 60.0)
-                .unwrap_or(self.state.engine.step_index() as f64 / 60.0);
-            default_export_path(&dir, name, sec, options.format)
+                .unwrap_or("take")
+                .to_owned()
         } else {
-            match self.storage.export_destination(&self.export_path) {
-                Ok(path) => path,
-                Err(e) => {
-                    self.status = e;
-                    return;
-                }
+            "live".to_owned()
+        };
+        let sec = self
+            .state
+            .timeline
+            .as_ref()
+            .map(|t| t.step_index() as f64 / 60.0)
+            .unwrap_or(self.state.engine.step_index() as f64 / 60.0);
+        let p = match self
+            .export_destination
+            .resolve(&dir, &name, sec, options.format)
+        {
+            Ok(path) => path,
+            Err(e) => {
+                self.status = e;
+                return;
             }
         };
         if let Some(parent) = p.parent() {
@@ -1666,23 +1687,14 @@ impl App {
                 return;
             }
         }
-        self.export_path = p.display().to_string();
+        self.export_destination.show_written(&p);
         self.last_export = Some(p.clone());
         let (tx, rx) = mpsc::channel();
         self.export_rx = Some(rx);
         self.status = "Exporting...".into();
         std::thread::spawn(move || {
-            let result = export_to_path(&snapshot, &options, &p).map(|(c, n)| {
-                format!(
-                    "Exported {}: {} dots, {} vertices, {} triangles, grid {:?} m, {} bytes",
-                    p.display(),
-                    c.dots,
-                    c.vertices,
-                    c.triangles,
-                    c.grid_cell_size_m,
-                    n
-                )
-            });
+            let result = export_to_path(&snapshot, &options, &p)
+                .map(|(c, n)| export_status(options.format, c, n, &p));
             let _ = tx.send(result);
         });
     }
@@ -2010,6 +2022,12 @@ impl App {
                 );
                 if ui.button("Apply simulation").clicked() {
                     self.apply();
+                }
+                if ui.button("Reset dots").clicked() {
+                    self.status = match self.state.reset_dots() {
+                        Ok(()) => "Dots reset to rest".into(),
+                        Err(e) => e,
+                    };
                 }
             },
         );

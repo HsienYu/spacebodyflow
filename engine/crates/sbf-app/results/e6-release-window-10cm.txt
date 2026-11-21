@@ -1,0 +1,8 @@
+Running as unit: run-p352794-i12976624.scope; invocation ID: 36ba2e0bf02b417caa696432ac9c19cc
+MESA: info: vulkan: No DRI3 support detected - required for presentation
+Note: you can probably enable DRI3 in your Xorg config
+
+thread 'main' (352798) panicked at crates/sbf-app/src/main.rs:2313:10:
+called `Result::unwrap()` on an `Err` value: "No suitable graphics adapter found; noop not requested, vulkan not compatible with provided surface, metal not requested, dx12 not requested, gl not requested, webgpu not requested"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+exit=101

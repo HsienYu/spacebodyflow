@@ -119,6 +119,7 @@ fn ui_default_displaced_export_uses_spacing_threshold() {
     };
     let (options, shown) = ExportOptions::ui_defaults(snapshot.spacing_m);
     assert!(options.displaced_only);
+    assert_eq!(options.geometry, sbf_app::Geometry::Cubes);
     assert_eq!(options.threshold_m, None);
     assert!((shown.threshold_m - 0.02).abs() < 1e-6);
     assert!((shown.cube_edge_m - 0.05).abs() < 1e-6);
@@ -143,4 +144,243 @@ fn status_labels_are_human_readable() {
         "1.23 s"
     );
     assert_eq!(sbf_app::packet_age_label(None), "no packet");
+}
+
+#[test]
+fn export_destination_tracks_only_typed_override_and_numbers_collisions() {
+    use sbf_app::{ExportDestination, Format};
+    let dir = std::env::temp_dir().join(format!("sbf-e6-path-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut field = ExportDestination::default();
+    let first = field.resolve(&dir, "take", 0.0, Format::Ply).unwrap();
+    std::fs::write(&first, b"untouched").unwrap();
+    field.show_written(&first);
+    let next = field.resolve(&dir, "take", 1.0, Format::Glb).unwrap();
+    assert_eq!(next.extension().unwrap(), "glb");
+    assert_ne!(next, first);
+    field.user_typed("a.stl.ply");
+    let corrected = field
+        .resolve(&dir, "take", 1.0, Format::StlSurface)
+        .unwrap();
+    assert!(corrected.ends_with("a.stl"));
+    std::fs::write(&corrected, b"keep").unwrap();
+    let numbered = field
+        .resolve(&dir, "take", 1.0, Format::StlSurface)
+        .unwrap();
+    assert!(numbered.ends_with("a-2.stl"));
+    let snapshot = sbf_export::Snapshot {
+        volume_size_m: [1.0; 3],
+        spacing_m: 0.1,
+        rest: vec![[0.0; 3]],
+        position: vec![[0.02, 0.0, 0.0]],
+        velocity: vec![[0.0; 3]],
+    };
+    let mut options = ExportOptions::default();
+    options.format = Format::StlCubes;
+    export_to_path(&snapshot, &options, &numbered).unwrap();
+    assert_eq!(std::fs::read(&corrected).unwrap(), b"keep");
+    field.show_written(&numbered);
+    let switched = field.resolve(&dir, "take", 1.0, Format::Glb).unwrap();
+    assert!(switched.ends_with("a.glb"));
+    field.user_typed("../escape.ply");
+    assert!(field.resolve(&dir, "take", 1.0, Format::Ply).is_err());
+    std::fs::remove_file(first).unwrap();
+    std::fs::remove_file(corrected).unwrap();
+    std::fs::remove_file(numbered).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
+#[test]
+fn reset_dots_requires_live_idle_and_open_snapshot_is_recorded() {
+    use sbf_app::{AppState, TransportAction};
+    let mut settings = sbf_core::settings::Settings::default();
+    settings.volume_size_m = [1.0; 3];
+    settings.spacing_m = 0.1;
+    settings.initial_xz_m = [0.5; 2];
+    settings.mode = sbf_core::settings::SimMode::Persist;
+    let mut app = AppState::new(settings).unwrap();
+    for n in 0..20 {
+        app.engine.step_synthetic(n as f32 / 60.0);
+    }
+    app.transport(TransportAction::Record).unwrap();
+    assert_eq!(
+        app.engine.lattice().positions(),
+        app.engine.lattice().rest()
+    );
+    assert!(app.reset_dots().unwrap_err().contains("recording"));
+    for n in 0..20 {
+        app.engine.step_synthetic(n as f32 / 60.0);
+    }
+    let mut take = app.transport(TransportAction::Stop).unwrap().unwrap();
+    take.keyframes[0].dots[0].position[0] += 0.04;
+    let mut bytes = Vec::new();
+    take.save(&mut bytes).unwrap();
+    app.open_take_bytes(&bytes).unwrap();
+    assert!(app.reset_dots().unwrap_err().contains("Playback"));
+    let snapshot = app.snapshot();
+    assert_eq!(
+        snapshot.position,
+        take.keyframes[0]
+            .dots
+            .iter()
+            .map(|d| d.position)
+            .collect::<Vec<_>>()
+    );
+    let mut out = Vec::new();
+    let counts = sbf_export::export_ply(
+        &snapshot,
+        sbf_export::Selection::Displaced {
+            threshold_m: Some(0.01),
+        },
+        &mut out,
+    )
+    .unwrap();
+    assert_eq!(counts.dots, 1);
+    app.timeline = None;
+    app.reset_dots().unwrap();
+    assert_eq!(
+        app.engine.lattice().positions(),
+        app.engine.lattice().rest()
+    );
+}
+
+#[test]
+fn view_mode_and_export_status_name_the_state_and_file() {
+    assert_eq!(sbf_app::view_mode_label(None, ""), "LIVE");
+    let mut app = sbf_app::AppState::new(sbf_core::settings::Settings::default()).unwrap();
+    app.engine.start_recording().unwrap();
+    app.engine.step_synthetic(0.0);
+    let take = app.engine.stop_recording().unwrap();
+    let timeline = sbf_core::Timeline::new(take).unwrap();
+    assert_eq!(
+        sbf_app::view_mode_label(Some(&timeline), "/tmp/take.sbftake"),
+        "PLAYBACK take 0.00 s"
+    );
+    let status = sbf_app::export_status(
+        sbf_app::Format::Glb,
+        sbf_export::ExportCounts {
+            dots: 2,
+            vertices: 48,
+            triangles: 24,
+            grid_cell_size_m: None,
+        },
+        1234,
+        std::path::Path::new("/tmp/out.glb"),
+    );
+    assert!(status.contains("glb"));
+    assert!(status.contains("2 dots"));
+    assert!(status.contains("48 vertices"));
+    assert!(status.contains("24 triangles"));
+    assert!(status.contains("1234 bytes"));
+    assert!(status.contains("/tmp/out.glb"));
+}
+
+#[test]
+#[ignore = "requires a local take path in SBF_ORACLE_TAKE"]
+fn local_oracle_surface_export() {
+    let path = std::env::var("SBF_ORACLE_TAKE").unwrap();
+    let bytes = std::fs::read(path).unwrap();
+    let mut app = sbf_app::AppState::new(sbf_core::settings::Settings::default()).unwrap();
+    app.open_take_bytes(&bytes).unwrap();
+    app.timeline.as_mut().unwrap().seek_step(120).unwrap();
+    let snap = app.snapshot();
+    let output_dir =
+        std::path::PathBuf::from("target/e6-oracle-exports").join(std::process::id().to_string());
+    std::fs::create_dir_all(&output_dir).unwrap();
+    println!("format geometry selection dots vertices triangles bytes result");
+    for format in [
+        sbf_app::Format::Ply,
+        sbf_app::Format::Glb,
+        sbf_app::Format::StlCubes,
+        sbf_app::Format::StlSurface,
+    ] {
+        for geometry in [sbf_app::Geometry::Cubes, sbf_app::Geometry::Points] {
+            if matches!(
+                format,
+                sbf_app::Format::StlCubes | sbf_app::Format::StlSurface
+            ) && geometry == sbf_app::Geometry::Points
+            {
+                continue;
+            }
+            for displaced_only in [true, false] {
+                for blocky in if format == sbf_app::Format::StlSurface {
+                    vec![false, true]
+                } else {
+                    vec![false]
+                } {
+                    let mut options = sbf_app::ExportOptions::default();
+                    options.format = format;
+                    options.geometry = geometry;
+                    options.displaced_only = displaced_only;
+                    options.blocky = blocky;
+                    let style = if format == sbf_app::Format::StlSurface {
+                        if blocky { "blocky" } else { "smooth" }
+                    } else {
+                        "-"
+                    };
+                    let path = output_dir.join(format!(
+                        "{}-{geometry:?}-{}-{style}.{}",
+                        format.label(),
+                        if displaced_only { "displaced" } else { "all" },
+                        format.extension()
+                    ));
+                    let result = sbf_app::export_to_path(&snap, &options, &path);
+                    match result {
+                        Ok((c, size)) => {
+                            if format == sbf_app::Format::StlSurface {
+                                assert_oracle_stl_directed_edges(&std::fs::read(&path).unwrap());
+                            }
+                            println!(
+                                "{:?} {:?} {} {} {} {} {} ok ({style})",
+                                format,
+                                geometry,
+                                if displaced_only { "displaced" } else { "all" },
+                                c.dots,
+                                c.vertices,
+                                c.triangles,
+                                size
+                            );
+                        }
+                        Err(e) => panic!(
+                            "{:?} {:?} {} error: {e}",
+                            format,
+                            geometry,
+                            if displaced_only { "displaced" } else { "all" }
+                        ),
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn assert_oracle_stl_directed_edges(bytes: &[u8]) {
+    use std::collections::HashMap;
+    let count = u32::from_le_bytes(bytes[80..84].try_into().unwrap()) as usize;
+    assert_eq!(bytes.len(), 84 + count * 50);
+    let mut edges: HashMap<([u32; 3], [u32; 3]), usize> = HashMap::new();
+    for i in 0..count {
+        let offset = 84 + i * 50 + 12;
+        let points: [[u32; 3]; 3] = std::array::from_fn(|v| {
+            std::array::from_fn(|a| {
+                u32::from_le_bytes(
+                    bytes[offset + v * 12 + a * 4..offset + v * 12 + a * 4 + 4]
+                        .try_into()
+                        .unwrap(),
+                )
+            })
+        });
+        assert_ne!(points[0], points[1]);
+        assert_ne!(points[1], points[2]);
+        assert_ne!(points[2], points[0]);
+        for e in 0..3 {
+            *edges.entry((points[e], points[(e + 1) % 3])).or_default() += 1;
+        }
+    }
+    let unmatched = edges
+        .iter()
+        .filter(|((a, b), n)| **n != 1 || edges.get(&(*b, *a)) != Some(&1))
+        .count();
+    println!("STL directed-edge check: {count} triangles, {unmatched} unmatched directed edges");
+    assert_eq!(unmatched, 0);
 }

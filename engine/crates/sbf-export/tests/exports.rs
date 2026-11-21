@@ -37,6 +37,168 @@ fn small() -> Snapshot {
 fn displaced() -> Selection {
     Selection::Displaced { threshold_m: None }
 }
+#[test]
+fn displaced_smooth_surface_never_emits_degenerate_triangles() {
+    for (base, shift) in [
+        (0.0, 0.011),
+        (2.0, 0.025),
+        (2.0, 0.05),
+        (2.5, 0.075),
+        (2.5, 0.1),
+    ] {
+        let mut rest = Vec::new();
+        let mut position = Vec::new();
+        for x in 0..4 {
+            for y in 0..4 {
+                for z in 0..4 {
+                    let p = [
+                        base + x as f32 * 0.1,
+                        base + y as f32 * 0.1,
+                        base + z as f32 * 0.1,
+                    ];
+                    rest.push(p);
+                    position.push(if (x + y + z) % 3 == 0 {
+                        [p[0] + shift, p[1], p[2]]
+                    } else {
+                        p
+                    });
+                }
+            }
+        }
+        let s = snapshot(rest, position);
+        let mut out = Vec::new();
+        export_stl_surface(&s, displaced(), SurfaceOptions::default(), &mut out)
+            .unwrap_or_else(|e| panic!("shift {shift}: {e}"));
+        let tris = stl_triangles(&out);
+        assert_watertight(&tris);
+    }
+}
+#[test]
+fn displaced_surface_near_iso_vertex_stays_closed_at_output_precision() {
+    let anchor = [0.09519874, -1.3374462, 0.38743];
+    let mut positions = vec![anchor; 10_001];
+    positions.push([3.771484, 3.2531297, 3.825808]);
+    positions.extend([
+        [2.800903, 1.1399311, 1.5032171],
+        [2.800942, 1.2392492, 1.5032475],
+        [2.7956848, 1.1576014, 1.6082804],
+        [2.7950785, 1.2728411, 1.6054741],
+        [2.784187, 1.1347216, 1.705582],
+        [2.7783914, 1.2460039, 1.6899278],
+        [2.8997266, 1.3103867, 1.6991979],
+        [2.8996346, 1.412171, 1.6989702],
+        [2.8986642, 1.0582615, 1.7955213],
+        [2.8988945, 1.1477969, 1.7964846],
+        [2.8991458, 1.2355905, 1.7974036],
+        [2.8993964, 1.3229356, 1.7982316],
+    ]);
+    let rest = positions
+        .iter()
+        .map(|p| [p[0] - 0.02, p[1], p[2]])
+        .collect();
+    let s = snapshot(rest, positions);
+    let mut bytes = Vec::new();
+    export_stl_surface(&s, displaced(), SurfaceOptions::default(), &mut bytes).unwrap();
+    let tris = stl_triangles(&bytes);
+    assert_watertight(&tris);
+}
+#[test]
+fn ply_and_glb_cube_geometry_is_closed_and_in_metres() {
+    let s = small();
+    let mut ply = Vec::new();
+    let pc = sbf_export::export_ply_cubes(
+        &s,
+        displaced(),
+        CubeOptions { edge_m: Some(0.02) },
+        &mut ply,
+    )
+    .unwrap();
+    assert_eq!((pc.dots, pc.vertices, pc.triangles), (1, 24, 12));
+    assert!(
+        std::str::from_utf8(
+            &ply[..ply.windows(11).position(|w| w == b"end_header\n").unwrap() + 11]
+        )
+        .unwrap()
+        .contains("element face 12\n")
+    );
+    let ply_end = ply.windows(11).position(|w| w == b"end_header\n").unwrap() + 11;
+    let ply_vertices: Vec<[f32; 3]> = (0..24)
+        .map(|i| std::array::from_fn(|a| f32_at(&ply, ply_end + i * 28 + a * 4)))
+        .collect();
+    let ply_faces_at = ply_end + 24 * 28;
+    let ply_faces: Vec<[u32; 3]> = (0..12)
+        .map(|i| {
+            let at = ply_faces_at + i * 13;
+            assert_eq!(ply[at], 3);
+            std::array::from_fn(|a| u32_at(&ply, at + 1 + a * 4))
+        })
+        .collect();
+    assert_eq!(ply.len(), ply_faces_at + 12 * 13);
+    assert_closed_cube_mesh(&ply_vertices, &ply_faces);
+    let mut glb = Vec::new();
+    let gc = sbf_export::export_glb_cubes(
+        &s,
+        displaced(),
+        CubeOptions { edge_m: Some(0.02) },
+        &mut glb,
+    )
+    .unwrap();
+    assert_eq!((gc.dots, gc.vertices, gc.triangles), (1, 24, 12));
+    assert_eq!(&glb[..4], b"glTF");
+    let json_len = u32_at(&glb, 12) as usize;
+    let doc: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+    assert_eq!(doc["meshes"][0]["primitives"][0]["mode"], 4);
+    assert_eq!(doc["accessors"][0]["count"], 24);
+    assert_eq!(doc["accessors"][2]["count"], 36);
+    let bin_at = 20 + json_len + 8;
+    let glb_vertices: Vec<[f32; 3]> = (0..24)
+        .map(|i| std::array::from_fn(|a| f32_at(&glb, bin_at + i * 12 + a * 4)))
+        .collect();
+    let indices_at = bin_at + 24 * 12 * 2;
+    let glb_faces: Vec<[u32; 3]> = (0..12)
+        .map(|i| std::array::from_fn(|a| u32_at(&glb, indices_at + (i * 3 + a) * 4)))
+        .collect();
+    assert_eq!(glb.len(), indices_at + 36 * 4);
+    assert_closed_cube_mesh(&glb_vertices, &glb_faces);
+}
+
+fn assert_closed_cube_mesh(vertices: &[[f32; 3]], faces: &[[u32; 3]]) {
+    let xs: Vec<f32> = vertices.iter().map(|p| p[0]).collect();
+    assert!(xs.iter().any(|v| (*v - 1.19).abs() < 1e-6));
+    assert!(xs.iter().any(|v| (*v - 1.21).abs() < 1e-6));
+    let mut edges: HashMap<([u32; 3], [u32; 3]), usize> = HashMap::new();
+    for face in faces {
+        for &vertex in face {
+            assert!((vertex as usize) < vertices.len());
+        }
+        for k in 0..3 {
+            let a = vertices[face[k] as usize].map(f32::to_bits);
+            let b = vertices[face[(k + 1) % 3] as usize].map(f32::to_bits);
+            *edges.entry((a, b)).or_default() += 1;
+        }
+    }
+    assert!(
+        edges
+            .iter()
+            .all(|(&(a, b), &n)| n == 1 && edges.get(&(b, a)) == Some(&1))
+    );
+}
+
+#[test]
+fn points_bytes_match_original_fixed_fixture() {
+    fn fnv(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf29ce484222325u64, |h, b| {
+            (h ^ *b as u64).wrapping_mul(0x100000001b3)
+        })
+    }
+    let mut ply = Vec::new();
+    let mut glb = Vec::new();
+    export_ply(&small(), Selection::All, &mut ply).unwrap();
+    export_glb(&small(), Selection::All, &mut glb).unwrap();
+    assert_eq!(fnv(&ply), 1334838018840376319);
+    assert_eq!(fnv(&glb), 6710599273635644514);
+}
+
 fn f32_at(bytes: &[u8], at: usize) -> f32 {
     f32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }

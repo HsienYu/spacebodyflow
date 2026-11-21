@@ -283,6 +283,196 @@ pub fn export_glb(
     })
 }
 
+fn cube_edge(snapshot: &Snapshot, options: CubeOptions) -> Result<f32, ExportError> {
+    let edge = options.edge_m.unwrap_or(snapshot.spacing_m * 0.25);
+    if !edge.is_finite() || edge <= 0.0 {
+        return Err(ExportError::InvalidOption(
+            "cube edge must be finite and positive",
+        ));
+    }
+    Ok(edge)
+}
+
+fn cube_faces(center: [f32; 3], edge: f32) -> [[[f32; 3]; 4]; 6] {
+    let half = edge * 0.5;
+    std::array::from_fn(|face| {
+        let axis = face / 2;
+        let sign = if face % 2 == 0 { -1.0 } else { 1.0 };
+        let (u, v) = match axis {
+            0 => (1, 2),
+            1 => (2, 0),
+            _ => (0, 1),
+        };
+        let mut points = [[0.0; 3]; 4];
+        for (i, (du, dv)) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
+            .into_iter()
+            .enumerate()
+        {
+            points[i] = center;
+            points[i][axis] += sign * half;
+            points[i][u] += du * half;
+            points[i][v] += dv * half;
+        }
+        if sign < 0.0 {
+            [points[0], points[3], points[2], points[1]]
+        } else {
+            points
+        }
+    })
+}
+
+/// Closed triangle mesh in metres. The point export remains available through `export_ply`.
+pub fn export_ply_cubes(
+    snapshot: &Snapshot,
+    selection: Selection,
+    options: CubeOptions,
+    writer: &mut impl Write,
+) -> Result<ExportCounts, ExportError> {
+    let selected = Selected::new(snapshot, selection)?;
+    let edge = cube_edge(snapshot, options)?;
+    let vertices = selected
+        .count
+        .checked_mul(24)
+        .ok_or(ExportError::TooLarge)?;
+    let triangles = selected
+        .count
+        .checked_mul(12)
+        .ok_or(ExportError::TooLarge)?;
+    let _ = checked_u32(vertices)?;
+    let header = format!(
+        "ply\nformat binary_little_endian 1.0\nelement vertex {vertices}\nproperty float x\nproperty float y\nproperty float z\nproperty float vx\nproperty float vy\nproperty float vz\nproperty float displacement\nelement face {triangles}\nproperty list uchar int vertex_indices\nend_header\n"
+    );
+    writer.write_all(header.as_bytes())?;
+    for i in selected.indices() {
+        for face in cube_faces(snapshot.position[i], edge) {
+            for point in face {
+                for x in point.into_iter().chain(snapshot.velocity[i]) {
+                    write_f32(writer, x)?;
+                }
+                write_f32(writer, displacement2(snapshot, i).sqrt())?;
+            }
+        }
+    }
+    for dot in 0..selected.count {
+        for face in 0..6 {
+            let start = checked_u32(dot * 24 + face * 4)?;
+            for tri in [[0, 1, 2], [0, 2, 3]] {
+                writer.write_all(&[3])?;
+                for local in tri {
+                    write_u32(writer, start + local)?;
+                }
+            }
+        }
+    }
+    Ok(ExportCounts {
+        dots: selected.count,
+        vertices,
+        triangles,
+        grid_cell_size_m: None,
+    })
+}
+
+/// Closed glTF triangle mesh in metres, with displacement as grayscale COLOR_0.
+pub fn export_glb_cubes(
+    snapshot: &Snapshot,
+    selection: Selection,
+    options: CubeOptions,
+    writer: &mut impl Write,
+) -> Result<ExportCounts, ExportError> {
+    let selected = Selected::new(snapshot, selection)?;
+    let edge = cube_edge(snapshot, options)?;
+    let vertices = selected
+        .count
+        .checked_mul(24)
+        .ok_or(ExportError::TooLarge)?;
+    let triangles = selected
+        .count
+        .checked_mul(12)
+        .ok_or(ExportError::TooLarge)?;
+    let indices = triangles.checked_mul(3).ok_or(ExportError::TooLarge)?;
+    let pos_len = vertices.checked_mul(12).ok_or(ExportError::TooLarge)?;
+    let index_len = indices.checked_mul(4).ok_or(ExportError::TooLarge)?;
+    let bin_len = pos_len
+        .checked_mul(2)
+        .and_then(|n| n.checked_add(index_len))
+        .ok_or(ExportError::TooLarge)?;
+    let _ = checked_u32(vertices)?;
+    let _ = checked_u32(bin_len)?;
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    let mut max_displacement = 0.0f32;
+    for i in selected.indices() {
+        for a in 0..3 {
+            min[a] = min[a].min(snapshot.position[i][a] - edge * 0.5);
+            max[a] = max[a].max(snapshot.position[i][a] + edge * 0.5);
+        }
+        max_displacement = max_displacement.max(displacement2(snapshot, i).sqrt());
+    }
+    let json = format!(
+        r#"{{"asset":{{"version":"2.0","generator":"sbf-export"}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0}}],"meshes":[{{"primitives":[{{"attributes":{{"POSITION":0,"COLOR_0":1}},"indices":2,"mode":4}}]}}],"buffers":[{{"byteLength":{bin_len}}}],"bufferViews":[{{"buffer":0,"byteOffset":0,"byteLength":{pos_len},"target":34962}},{{"buffer":0,"byteOffset":{pos_len},"byteLength":{pos_len},"target":34962}},{{"buffer":0,"byteOffset":{},"byteLength":{index_len},"target":34963}}],"accessors":[{{"bufferView":0,"componentType":5126,"count":{vertices},"type":"VEC3","min":[{},{},{}],"max":[{},{},{}]}},{{"bufferView":1,"componentType":5126,"count":{vertices},"type":"VEC3"}},{{"bufferView":2,"componentType":5125,"count":{indices},"type":"SCALAR"}}]}}"#,
+        pos_len * 2,
+        min[0],
+        min[1],
+        min[2],
+        max[0],
+        max[1],
+        max[2]
+    );
+    let json_len = (json.len() + 3) & !3;
+    let total_len = 12usize
+        .checked_add(8 + json_len)
+        .and_then(|n| n.checked_add(8 + bin_len))
+        .ok_or(ExportError::TooLarge)?;
+    write_u32(writer, 0x46546c67)?;
+    write_u32(writer, 2)?;
+    write_u32(writer, checked_u32(total_len)?)?;
+    write_u32(writer, checked_u32(json_len)?)?;
+    writer.write_all(b"JSON")?;
+    writer.write_all(json.as_bytes())?;
+    for _ in json.len()..json_len {
+        writer.write_all(b" ")?;
+    }
+    write_u32(writer, checked_u32(bin_len)?)?;
+    writer.write_all(b"BIN\0")?;
+    for i in selected.indices() {
+        for face in cube_faces(snapshot.position[i], edge) {
+            for point in face {
+                for x in point {
+                    write_f32(writer, x)?;
+                }
+            }
+        }
+    }
+    for i in selected.indices() {
+        let c = if max_displacement > 0.0 {
+            displacement2(snapshot, i).sqrt() / max_displacement
+        } else {
+            0.0
+        };
+        for _ in 0..24 {
+            for _ in 0..3 {
+                write_f32(writer, c)?;
+            }
+        }
+    }
+    for dot in 0..selected.count {
+        for face in 0..6 {
+            let start = checked_u32(dot * 24 + face * 4)?;
+            for tri in [[0, 1, 2], [0, 2, 3]] {
+                for local in tri {
+                    write_u32(writer, start + local)?;
+                }
+            }
+        }
+    }
+    Ok(ExportCounts {
+        dots: selected.count,
+        vertices,
+        triangles,
+        grid_cell_size_m: None,
+    })
+}
+
 fn stl_header(w: &mut impl Write, triangles: usize) -> Result<(), ExportError> {
     w.write_all(&[0u8; 80])?;
     write_u32(w, checked_u32(triangles)?)
@@ -339,6 +529,41 @@ fn face(
     } else {
         triangle(w, p[0], p[2], p[1])?;
         triangle(w, p[0], p[3], p[2])?;
+    }
+    Ok(())
+}
+fn grid_face(
+    writer: &mut impl Write,
+    grid: &Grid,
+    cell: [usize; 3],
+    axis: usize,
+    sign: i32,
+) -> Result<(), ExportError> {
+    let (u, v) = match axis {
+        0 => (1, 2),
+        1 => (2, 0),
+        _ => (0, 1),
+    };
+    let mut points = [[0.0f32; 3]; 4];
+    for (i, (du, dv)) in [(0usize, 0usize), (1, 0), (1, 1), (0, 1)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut vertex = cell;
+        vertex[axis] += usize::from(sign > 0);
+        vertex[u] += du;
+        vertex[v] += dv;
+        for a in 0..3 {
+            points[i][a] = ((grid.origin[a] as f64 + (vertex[a] as f64 - 0.5) * grid.step as f64)
+                * 1000.0) as f32;
+        }
+    }
+    if sign > 0 {
+        triangle(writer, points[0], points[1], points[2])?;
+        triangle(writer, points[0], points[2], points[3])?;
+    } else {
+        triangle(writer, points[0], points[2], points[1])?;
+        triangle(writer, points[0], points[3], points[2])?;
     }
     Ok(())
 }
@@ -485,7 +710,9 @@ impl ScalarGrid {
         let (a, b) = if a < b { (a, b) } else { (b, a) };
         let va = self.values[a] as f64;
         let vb = self.values[b] as f64;
-        let t = va / (va - vb);
+        // Keep crossings away from iso/grid coincidences: distinct edges can
+        // otherwise round to the same written f32 millimetre coordinate.
+        let t = (va / (va - vb)).clamp(0.01, 0.99);
         let pa = self.point(a);
         let pb = self.point(b);
         std::array::from_fn(|axis| {
@@ -763,11 +990,10 @@ pub fn export_stl_surface(
         for y in 0..dims[1] {
             for z in 0..dims[2] {
                 if grid.occupied[grid.index(x, y, z)] != 0 {
-                    let c = grid.center(x, y, z);
                     for axis in 0..3 {
                         for sign in [-1, 1] {
                             if grid.exposed(x, y, z, axis, sign) {
-                                face(writer, c, step / 2.0, axis, sign)?;
+                                grid_face(writer, &grid, [x, y, z], axis, sign)?;
                             }
                         }
                     }

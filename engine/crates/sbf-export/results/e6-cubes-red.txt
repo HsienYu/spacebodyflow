@@ -1,0 +1,48 @@
+Running as unit: run-p280079-i12875595.scope; invocation ID: bc1b8e232a2a4e22bb4c3b08b18c8f2a
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+error[E0425]: cannot find function `export_ply_cubes` in crate `sbf_export`
+   --> crates/sbf-export/tests/exports.rs:62:26
+    |
+ 62 |       let pc = sbf_export::export_ply_cubes(&s, displaced(), CubeOptions { edge_m: Some(0.02) }, &mut ply).unwrap();
+    |                            ^^^^^^^^^^^^^^^^
+    |
+   ::: crates/sbf-export/src/lib.rs:347:1
+    |
+347 | / pub fn export_stl_cubes(
+348 | |     snapshot: &Snapshot,
+349 | |     selection: Selection,
+350 | |     options: CubeOptions,
+351 | |     writer: &mut impl Write,
+352 | | ) -> Result<ExportCounts, ExportError> {
+    | |______________________________________- similarly named function `export_stl_cubes` defined here
+    |
+help: a function with a similar name exists
+    |
+ 62 -     let pc = sbf_export::export_ply_cubes(&s, displaced(), CubeOptions { edge_m: Some(0.02) }, &mut ply).unwrap();
+ 62 +     let pc = sbf_export::export_stl_cubes(&s, displaced(), CubeOptions { edge_m: Some(0.02) }, &mut ply).unwrap();
+    |
+
+error[E0425]: cannot find function `export_glb_cubes` in crate `sbf_export`
+   --> crates/sbf-export/tests/exports.rs:66:26
+    |
+ 66 |       let gc = sbf_export::export_glb_cubes(&s, displaced(), CubeOptions { edge_m: Some(0.02) }, &mut glb).unwrap();
+    |                            ^^^^^^^^^^^^^^^^
+    |
+   ::: crates/sbf-export/src/lib.rs:347:1
+    |
+347 | / pub fn export_stl_cubes(
+348 | |     snapshot: &Snapshot,
+349 | |     selection: Selection,
+350 | |     options: CubeOptions,
+351 | |     writer: &mut impl Write,
+352 | | ) -> Result<ExportCounts, ExportError> {
+    | |______________________________________- similarly named function `export_stl_cubes` defined here
+    |
+help: a function with a similar name exists
+    |
+ 66 -     let gc = sbf_export::export_glb_cubes(&s, displaced(), CubeOptions { edge_m: Some(0.02) }, &mut glb).unwrap();
+ 66 +     let gc = sbf_export::export_stl_cubes(&s, displaced(), CubeOptions { edge_m: Some(0.02) }, &mut glb).unwrap();
+    |
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `sbf-export` (test "exports") due to 2 previous errors

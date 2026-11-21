@@ -1,0 +1,21 @@
+Running as unit: run-p297739-i12919637.scope; invocation ID: 7014f8ec483841559a296eeced12b353
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.37s
+     Running tests/exports.rs (target/debug/deps/exports-bade103e3f1c1034)
+
+running 1 test
+degenerate triangle [2995.1987, 1212.5537, 1637.4299] [2995.1987, 1212.5537, 1637.4298] [2995.1987, 1212.5537, 1637.4299]
+
+thread 'displaced_surface_near_iso_vertex_stays_closed_at_output_precision' (297886) panicked at crates/sbf-export/tests/exports.rs:74:80:
+called `Result::unwrap()` on an `Err` value: InvalidOption("degenerate triangle at output precision")
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test displaced_surface_near_iso_vertex_stays_closed_at_output_precision ... FAILED
+
+failures:
+
+failures:
+    displaced_surface_near_iso_vertex_stays_closed_at_output_precision
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.36s
+
+error: test failed, to rerun pass `-p sbf-export --test exports`
