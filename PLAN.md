@@ -168,7 +168,7 @@ Entries from 2026-11-16 to 2026-11-17: `docs/plan-archive/2026-11.md`.
 - Next steps: User re-tries playback and export on the Mac (Quick Look). Ask whether dots should be contained in the volume (they leave it in Persist at high sensitivity). Then the earlier trial items and `tests/manual/two-camera.md`.
 - Open questions: Should the volume walls and floor stop dots (clamp or bounce at the boundary)?
 
-### 2026-11-21 17:33 CET -- Claude Code (coordinator, user-driven session)
+### 2026-11-21 17:23 CET -- Claude Code (coordinator, user-driven session)
 - State: E7 A (bf8b4f3) and B (68884c7) delivered on `HsienYu/sbf-e6-fixes`. Coordinator rerun: workspace 97 passed, 4 ignored; the 4 ignored (oracle, bench, cancel) pass in release with the user's take; own STL check on fluid, swept and flow STLs: 0 unmatched directed edges, 0 zero-area triangles. Not merged: follow-up `ctx_f3916cbff001` (swept volume included dots displaced before In that stayed still; flow-line tubes render beaded and cost 1.55 M triangles for 300 paths).
 - Decisions: User asked about GPUI; told it would need a fork (wgpui) or a CVPixelBuffer path to embed the wgpu view; user does not want a change ("只是問問 不用改沒關係"). UI stays egui 0.37.
 - Next steps: On the follow-up's report, rerun the suite and the oracle, check the swept bbox shrinks to the range's motion and the new tube screenshots, then merge, push, build on the Mac and tell the user.
