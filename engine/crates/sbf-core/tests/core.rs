@@ -136,8 +136,20 @@ fn version_one_take_still_loads_without_a_saved_center() {
     #[derive(Serialize)]
     struct OldTake<'a> {
         settings: OldSettings<'a>,
-        steps: &'a [sbf_core::take::StepRecord],
+        steps: Vec<OldStep<'a>>,
         keyframes: &'a [sbf_core::take::Keyframe],
+    }
+    #[derive(Serialize)]
+    struct OldStep<'a> {
+        step_index: usize,
+        pose: Option<&'a Packet>,
+        influencers: &'a [Capsule],
+        mode: sbf_core::settings::SimMode,
+        sensitivity: f32,
+        stiffness: f32,
+        damping: f32,
+        restitution: f32,
+        dancer_position: Option<[f32; 3]>,
     }
     let settings = small_settings(sbf_core::settings::SimMode::Bounce);
     let mut engine = Engine::new(settings).unwrap();
@@ -161,7 +173,21 @@ fn version_one_take_still_loads_without_a_saved_center() {
             pose_listen_addr: &s.pose_listen_addr,
             keyframe_interval_steps: s.keyframe_interval_steps,
         },
-        steps: &take.steps,
+        steps: take
+            .steps
+            .iter()
+            .map(|s| OldStep {
+                step_index: s.step_index,
+                pose: None,
+                influencers: &s.influencers,
+                mode: s.mode,
+                sensitivity: s.sensitivity,
+                stiffness: s.stiffness,
+                damping: s.damping,
+                restitution: s.restitution,
+                dancer_position: s.dancer_position,
+            })
+            .collect(),
         keyframes: &take.keyframes,
     };
     let body = bincode::serialize(&legacy).unwrap();
@@ -278,6 +304,10 @@ fn pose(x: f32, space: Space, t: u64) -> Packet {
         t_capture_ns: t,
         t_send_ns: t,
         space,
+        mode: None,
+        detected: 1,
+        outside: 0,
+        people: Vec::new(),
         joints: vec![
             Joint {
                 name: "left_hip".into(),

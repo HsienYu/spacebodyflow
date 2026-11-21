@@ -91,6 +91,9 @@ impl DataStore {
     pub fn settings(&self) -> PathBuf {
         self.root.join("settings.json")
     }
+    pub fn tracking_settings(&self) -> PathBuf {
+        self.root.join("tracking.json")
+    }
     pub fn takes(&self) -> PathBuf {
         self.root.join("takes")
     }

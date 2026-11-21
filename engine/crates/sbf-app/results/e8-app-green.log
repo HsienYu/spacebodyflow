@@ -1,0 +1,13 @@
+Running as unit: run-p2157698-i14707602.scope; invocation ID: 0604162595f7498a9afa4f3e6a46706a
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e8-multi/engine/crates/sbf-app)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.63s
+     Running tests/multi_e8.rs (target/debug/deps/multi_e8-d96723716d5b3bf2)
+
+running 5 tests
+test hull_uses_floor_marks_and_has_hint_for_too_few ... ok
+test tracking_args_restart_and_status ... ok
+test udp_v1_three_people_reach_engine ... ok
+test stable_colors_and_synthetic_paths ... ok
+test sensing_launch_uses_flags_and_restarts_with_new_limit ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.03s

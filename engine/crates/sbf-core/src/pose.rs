@@ -1,7 +1,11 @@
 use crate::lattice::Capsule;
 use crate::settings::{PlacementMode, Settings};
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde::{
+    Deserialize, Serialize,
+    de::{Error as DeError, IgnoredAny, SeqAccess, Visitor},
+};
+use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::net::{SocketAddr, UdpSocket};
 use std::sync::{
     Arc, Mutex,
@@ -46,6 +50,17 @@ pub struct Joint {
     pub conf: f32,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Person {
+    pub id: u32,
+    pub joints: Vec<Joint>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TrackMode {
+    Single,
+    Multi,
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Packet {
     pub v: u32,
     pub source: String,
@@ -54,6 +69,22 @@ pub struct Packet {
     pub t_send_ns: u64,
     pub space: Space,
     pub joints: Vec<Joint>,
+    pub mode: Option<TrackMode>,
+    pub detected: u32,
+    pub outside: u32,
+    pub people: Vec<Person>,
+}
+impl Packet {
+    pub fn effective_people(&self) -> Vec<Person> {
+        if self.v == 0 && self.people.is_empty() {
+            vec![Person {
+                id: 0,
+                joints: self.joints.clone(),
+            }]
+        } else {
+            self.people.clone()
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PacketError {
@@ -61,23 +92,86 @@ pub enum PacketError {
     WrongVersion,
     NonFinite,
     UnknownSpace,
+    DuplicateId,
+    TooManyPeople,
+    TooLarge,
+}
+struct LimitedPeople;
+impl<'de> Deserialize<'de> for LimitedPeople {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct LimitedVisitor;
+        impl<'de> Visitor<'de> for LimitedVisitor {
+            type Value = LimitedPeople;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("an array of at most eight people")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LimitedPeople, A::Error> {
+                let mut count = 0;
+                while seq.next_element::<IgnoredAny>()?.is_some() {
+                    count += 1;
+                    if count > 8 {
+                        return Err(A::Error::custom("too many people"));
+                    }
+                }
+                Ok(LimitedPeople)
+            }
+        }
+        deserializer.deserialize_seq(LimitedVisitor)
+    }
+}
+#[derive(Deserialize)]
+struct Preflight {
+    v: Option<u64>,
+    space: Option<String>,
+    #[serde(rename = "people")]
+    _people: Option<LimitedPeople>,
 }
 
-/// Parse and validate one pose stream v0 UDP datagram.
+/// Parse and validate one pose stream v0 or v1 UDP datagram.
 pub fn parse_packet(data: &[u8]) -> Result<Packet, PacketError> {
-    let value: serde_json::Value =
-        serde_json::from_slice(data).map_err(|_| PacketError::Malformed)?;
-    match value.get("v").and_then(|v| v.as_u64()) {
-        Some(0) => {}
+    if data.len() > 65_507 {
+        return Err(PacketError::TooLarge);
+    }
+    // IgnoredAny walks nested JSON without building a Value tree. The ninth person stops parsing.
+    let pre: Preflight = serde_json::from_slice(data).map_err(|e| {
+        if e.to_string().contains("too many people") {
+            PacketError::TooManyPeople
+        } else {
+            PacketError::Malformed
+        }
+    })?;
+    match pre.v {
+        Some(0 | 1) => {}
         Some(_) => return Err(PacketError::WrongVersion),
         None => return Err(PacketError::Malformed),
     }
-    match value.get("space").and_then(|v| v.as_str()) {
+    match pre.space.as_deref() {
         Some("room" | "camera") => {}
         Some(_) => return Err(PacketError::UnknownSpace),
         None => return Err(PacketError::Malformed),
     }
-    if let Some(joints) = value.get("joints").and_then(|v| v.as_array()) {
+    let version = pre.v.unwrap();
+    let value: serde_json::Value =
+        serde_json::from_slice(data).map_err(|_| PacketError::Malformed)?;
+    let lists: Vec<&Vec<serde_json::Value>> = if version == 0 {
+        value
+            .get("joints")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .collect()
+    } else {
+        value
+            .get("people")
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flat_map(|people| {
+                people
+                    .iter()
+                    .filter_map(|p| p.get("joints").and_then(|v| v.as_array()))
+            })
+            .collect()
+    };
+    for joints in lists {
         for j in joints {
             for key in ["x", "y", "z", "conf"] {
                 if let Some(n) = j.get(key).and_then(|v| v.as_f64()) {
@@ -88,29 +182,103 @@ pub fn parse_packet(data: &[u8]) -> Result<Packet, PacketError> {
             }
         }
     }
-    let p: Packet = serde_json::from_value(value).map_err(|_| PacketError::Malformed)?;
+    let p: Packet = if version == 0 {
+        let old: WireV0 = serde_json::from_value(value).map_err(|_| PacketError::Malformed)?;
+        Packet {
+            v: 0,
+            source: old.source,
+            frame: old.frame,
+            t_capture_ns: old.t_capture_ns,
+            t_send_ns: old.t_send_ns,
+            space: old.space,
+            joints: old.joints.clone(),
+            mode: None,
+            detected: 1,
+            outside: 0,
+            people: vec![Person {
+                id: 0,
+                joints: old.joints,
+            }],
+        }
+    } else {
+        let new: WireV1 = serde_json::from_value(value).map_err(|_| PacketError::Malformed)?;
+        Packet {
+            v: 1,
+            source: new.source,
+            frame: new.frame,
+            t_capture_ns: new.t_capture_ns,
+            t_send_ns: new.t_send_ns,
+            space: new.space,
+            joints: Vec::new(),
+            mode: Some(new.mode),
+            detected: new.detected,
+            outside: new.outside,
+            people: new.people,
+        }
+    };
     validate_packet(&p)?;
     Ok(p)
 }
-fn validate_packet(p: &Packet) -> Result<(), PacketError> {
-    if p.v != 0 {
+pub(crate) fn validate_packet(p: &Packet) -> Result<(), PacketError> {
+    if p.v > 1 {
         return Err(PacketError::WrongVersion);
     }
-    if p.joints
-        .iter()
-        .any(|j| ![j.x, j.y, j.z, j.conf].iter().all(|v| v.is_finite()))
-    {
-        return Err(PacketError::NonFinite);
+    if p.people.len() > 8 {
+        return Err(PacketError::TooManyPeople);
+    }
+    if p.v == 0 && p.joints.len() > 64 {
+        return Err(PacketError::Malformed);
+    }
+    let mut ids = HashSet::new();
+    let people = p.effective_people();
+    for person in &people {
+        if !ids.insert(person.id) {
+            return Err(PacketError::DuplicateId);
+        }
+        for j in &person.joints {
+            if ![j.x, j.y, j.z, j.conf].iter().all(|v| v.is_finite()) {
+                return Err(PacketError::NonFinite);
+            }
+            if j.name.len() > 64 || !(0.0..=1.0).contains(&j.conf) {
+                return Err(PacketError::Malformed);
+            }
+        }
+        if person.joints.len() > 64 {
+            return Err(PacketError::Malformed);
+        }
     }
     if p.source.len() > 64
-        || p.joints.len() > 64
-        || p.joints
-            .iter()
-            .any(|j| j.name.len() > 64 || !(0.0..=1.0).contains(&j.conf))
+        || (p.v == 0 && people.len() != 1)
+        || (p.v == 1
+            && (p.mode.is_none()
+                || p.outside > p.detected
+                || people.len() as u32 > p.detected
+                || (p.mode == Some(TrackMode::Single) && people.len() > 1)))
     {
         return Err(PacketError::Malformed);
     }
     Ok(())
+}
+#[derive(Deserialize)]
+struct WireV0 {
+    source: String,
+    frame: u64,
+    t_capture_ns: u64,
+    t_send_ns: u64,
+    space: Space,
+    joints: Vec<Joint>,
+}
+#[derive(Deserialize)]
+struct WireV1 {
+    source: String,
+    frame: u64,
+    t_capture_ns: u64,
+    t_send_ns: u64,
+    space: Space,
+    mode: TrackMode,
+    detected: u32,
+    outside: u32,
+    people: Vec<Person>,
 }
 fn midpoint(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [
@@ -126,9 +294,8 @@ fn derive(map: &mut HashMap<String, [f32; 3]>, name: &str, a: &str, b: &str) {
         }
     }
 }
-fn joints(p: &Packet) -> HashMap<String, [f32; 3]> {
-    let mut map: HashMap<_, _> = p
-        .joints
+fn joints(joints: &[Joint]) -> HashMap<String, [f32; 3]> {
+    let mut map: HashMap<_, _> = joints
         .iter()
         .filter(|j| j.conf >= 0.3)
         .map(|j| (j.name.clone(), [j.x, j.y, j.z]))
@@ -145,14 +312,16 @@ fn joints(p: &Packet) -> HashMap<String, [f32; 3]> {
 /// Converts input joints to placed volume-space capsules and endpoint velocities.
 #[derive(Default)]
 pub struct PoseTracker {
-    previous: HashMap<String, [f32; 3]>,
+    previous: HashMap<u32, HashMap<String, [f32; 3]>>,
     previous_capture_ns: Option<u64>,
     previous_frame: Option<u64>,
     source: String,
     room_offset: Option<[f32; 3]>,
     locked_offset: Option<[f32; 3]>,
     capsules: Vec<Capsule>,
+    colored_capsules: Vec<(u32, Capsule)>,
     dancer_pos: Option<[f32; 3]>,
+    dancer_positions: Vec<(u32, [f32; 3])>,
 }
 impl PoseTracker {
     pub fn new() -> Self {
@@ -161,17 +330,30 @@ impl PoseTracker {
     pub fn capsules(&self) -> &[Capsule] {
         &self.capsules
     }
+    pub fn colored_capsules(&self) -> &[(u32, Capsule)] {
+        &self.colored_capsules
+    }
     pub fn dancer_position(&self) -> Option<[f32; 3]> {
         self.dancer_pos
+    }
+    pub fn dancer_positions(&self) -> &[(u32, [f32; 3])] {
+        &self.dancer_positions
+    }
+    pub fn tracked_state_count(&self) -> usize {
+        self.previous.len()
     }
     pub fn room_to_volume(&self) -> Option<[f32; 3]> {
         self.room_offset
     }
     pub fn align(&mut self, p: &Packet, s: &Settings) -> Result<(), String> {
+        let people = p.effective_people();
         if p.space != Space::Room {
             return Err("Align needs room-space pose".into());
         }
-        let pelvis = *joints(p)
+        if people.len() != 1 {
+            return Err("Align needs exactly one person".into());
+        }
+        let pelvis = *joints(&people[0].joints)
             .get("pelvis")
             .ok_or("Align needs pelvis or both hips")?;
         self.room_offset = Some([
@@ -183,12 +365,17 @@ impl PoseTracker {
         self.previous_capture_ns = None;
         self.previous_frame = None;
         self.dancer_pos = Some([s.initial_xz_m[0], pelvis[1], s.initial_xz_m[1]]);
+        self.dancer_positions = vec![(people[0].id, self.dancer_pos.unwrap())];
         Ok(())
     }
     pub fn ingest(&mut self, p: Packet, s: &Settings) -> Result<(), String> {
         validate_packet(&p).map_err(|e| format!("invalid packet: {e:?}"))?;
+        let people = p.effective_people();
         if p.space == Space::Camera && s.placement == PlacementMode::Free {
             return Err("camera space requires Locked placement".into());
+        }
+        if people.len() > 1 && s.placement == PlacementMode::Locked {
+            return Err("Locked placement requires exactly one person".into());
         }
         if self.source != p.source {
             self.previous.clear();
@@ -203,77 +390,96 @@ impl PoseTracker {
                 return Err("repeated or out-of-order pose frame".into());
             }
         }
-        let raw = joints(&p);
-        let pelvis = raw.get("pelvis").copied();
         if self.room_offset.is_none() {
             self.room_offset = s.room_to_volume_m;
         }
         if p.space == Space::Room
             && s.placement == PlacementMode::Free
             && self.room_offset.is_none()
+            && people.len() == 1
         {
             self.align(&p, s)?;
         }
-        let offset = match s.placement {
-            PlacementMode::Free => self.room_offset.unwrap_or([0.0; 3]),
-            PlacementMode::Locked => {
-                if let Some(pelvis) = pelvis {
-                    let offset = [
-                        s.initial_xz_m[0] - pelvis[0],
-                        0.0,
-                        s.initial_xz_m[1] - pelvis[2],
-                    ];
-                    self.locked_offset = Some(offset);
-                    offset
-                } else {
-                    self.locked_offset
-                        .ok_or("pose needs pelvis or both hips for initial Locked placement")?
-                }
-            }
-        };
-        let mut placed = HashMap::new();
-        for (name, xyz) in raw {
-            placed.insert(name, [xyz[0] + offset[0], xyz[1], xyz[2] + offset[2]]);
-        }
+        self.capsules.clear();
+        self.colored_capsules.clear();
+        self.dancer_positions.clear();
         let dt = self
             .previous_capture_ns
             .and_then(|last| p.t_capture_ns.checked_sub(last))
             .filter(|ns| *ns > 0 && *ns <= MAX_GAP_NS)
             .map(|ns| ns as f32 * 1e-9);
-        let velocity = |name: &str, now: [f32; 3]| -> [f32; 3] {
-            let Some(old) = self.previous.get(name) else {
-                return [0.0; 3];
+        let mut next = HashMap::new();
+        for person in &people {
+            let raw = joints(&person.joints);
+            let pelvis = raw.get("pelvis").copied();
+            let offset = match s.placement {
+                PlacementMode::Free => {
+                    let Some(offset) = self.room_offset else {
+                        continue;
+                    };
+                    offset
+                }
+                PlacementMode::Locked => {
+                    if let Some(pelvis) = pelvis {
+                        let offset = [
+                            s.initial_xz_m[0] - pelvis[0],
+                            0.0,
+                            s.initial_xz_m[1] - pelvis[2],
+                        ];
+                        self.locked_offset = Some(offset);
+                        offset
+                    } else {
+                        self.locked_offset
+                            .ok_or("pose needs pelvis or both hips for initial Locked placement")?
+                    }
+                }
             };
-            let Some(dt) = dt else { return [0.0; 3] };
-            let mut v = [
-                (now[0] - old[0]) / dt,
-                (now[1] - old[1]) / dt,
-                (now[2] - old[2]) / dt,
-            ];
-            let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-            if speed > MAX_SPEED {
-                for x in &mut v {
-                    *x *= MAX_SPEED / speed;
+            let placed: HashMap<_, _> = raw
+                .into_iter()
+                .map(|(name, xyz)| {
+                    (
+                        name,
+                        [xyz[0] + offset[0], xyz[1] + offset[1], xyz[2] + offset[2]],
+                    )
+                })
+                .collect();
+            let prev = self.previous.get(&person.id);
+            let velocity = |name: &str, now: [f32; 3]| -> [f32; 3] {
+                let Some(old) = prev.and_then(|m| m.get(name)) else {
+                    return [0.0; 3];
+                };
+                let Some(dt) = dt else {
+                    return [0.0; 3];
+                };
+                let mut v = std::array::from_fn(|k| (now[k] - old[k]) / dt);
+                let speed = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+                if speed > MAX_SPEED {
+                    for x in &mut v {
+                        *x *= MAX_SPEED / speed;
+                    }
+                }
+                v
+            };
+            for &(a, b) in EDGES {
+                if let (Some(&pa), Some(&pb)) = (placed.get(a), placed.get(b)) {
+                    let c = Capsule {
+                        a: pa,
+                        b: pb,
+                        va: velocity(a, pa),
+                        vb: velocity(b, pb),
+                        radius: s.influence_radius_m,
+                    };
+                    self.capsules.push(c.clone());
+                    self.colored_capsules.push((person.id, c));
                 }
             }
-            v
-        };
-        self.capsules = EDGES
-            .iter()
-            .filter_map(|&(a, b)| {
-                let pa = *placed.get(a)?;
-                let pb = *placed.get(b)?;
-                Some(Capsule {
-                    a: pa,
-                    b: pb,
-                    va: velocity(a, pa),
-                    vb: velocity(b, pb),
-                    radius: s.influence_radius_m,
-                })
-            })
-            .collect();
-        self.dancer_pos = placed.get("pelvis").copied().or(self.dancer_pos);
-        self.previous = placed;
+            if let Some(&pos) = placed.get("pelvis") {
+                self.dancer_positions.push((person.id, pos));
+            }
+            next.insert(person.id, placed);
+        }
+        self.dancer_pos = self.dancer_positions.first().map(|(_, pos)| *pos);
+        self.previous = next;
         self.previous_capture_ns = Some(p.t_capture_ns);
         self.previous_frame = Some(p.frame);
         Ok(())
@@ -285,7 +491,7 @@ pub struct UdpPoseReceiver {
     latest: Arc<Mutex<Option<Packet>>>,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
-    rejected: [Arc<AtomicU64>; 4],
+    rejected: [Arc<AtomicU64>; 7],
     addr: SocketAddr,
 }
 impl UdpPoseReceiver {
@@ -297,7 +503,7 @@ impl UdpPoseReceiver {
             .map_err(|e| e.to_string())?;
         let latest = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
-        let rejected = std::array::from_fn::<_, 4, _>(|_| Arc::new(AtomicU64::new(0)));
+        let rejected = std::array::from_fn::<_, 7, _>(|_| Arc::new(AtomicU64::new(0)));
         let (l, z, r) = (latest.clone(), stop.clone(), rejected.clone());
         let thread = thread::spawn(move || {
             let mut data = [0u8; 65536];
@@ -315,6 +521,9 @@ impl UdpPoseReceiver {
                                 PacketError::WrongVersion => 1,
                                 PacketError::NonFinite => 2,
                                 PacketError::UnknownSpace => 3,
+                                PacketError::DuplicateId => 4,
+                                PacketError::TooManyPeople => 5,
+                                PacketError::TooLarge => 6,
                             };
                             let count = r[i].fetch_add(1, Ordering::Relaxed) + 1;
                             eprintln!("pose datagram rejected: {e:?} (count {count})");
@@ -341,7 +550,7 @@ impl UdpPoseReceiver {
     pub fn take_latest(&self) -> Option<Packet> {
         self.latest.try_lock().ok()?.take()
     }
-    pub fn rejection_counts(&self) -> [u64; 4] {
+    pub fn rejection_counts(&self) -> [u64; 7] {
         self.rejected.each_ref().map(|x| x.load(Ordering::Relaxed))
     }
 }
@@ -445,4 +654,56 @@ pub fn dancer(t: f32, s: &Settings) -> Vec<Capsule> {
             }
         })
         .collect()
+}
+
+/// Deterministic camera-free tracks. Track 2 passes through and beyond the floor edge.
+pub fn synthetic_people(
+    t: f32,
+    s: &Settings,
+    count: u8,
+) -> Result<(Vec<(u32, Capsule)>, Vec<(u32, [f32; 3])>), String> {
+    if !(1..=4).contains(&count) {
+        return Err("synthetic count must be 1 to 4".into());
+    }
+    let mut colored = Vec::with_capacity(count as usize * 15);
+    let mut positions = Vec::with_capacity(count as usize);
+    for id in 0..count {
+        let base_t = t + id as f32 * 0.7;
+        let (dx, dz, vx, vz) = match id {
+            0 => (0.0, 0.0, 0.0, 0.0),
+            1 => (1.2 * (t * 0.45).cos(), -0.5, -0.54 * (t * 0.45).sin(), 0.0),
+            2 => (
+                -1.2 * (t * 0.45).cos(),
+                0.5 + s.volume_size_m[2] * 0.6 * (t * 0.32).sin(),
+                0.54 * (t * 0.45).sin(),
+                s.volume_size_m[2] * 0.192 * (t * 0.32).cos(),
+            ),
+            _ => (
+                0.8 * (t * 0.36).sin(),
+                1.2 * (t * 0.36).cos(),
+                0.288 * (t * 0.36).cos(),
+                -0.432 * (t * 0.36).sin(),
+            ),
+        };
+        for mut c in dancer(base_t, s) {
+            for p in [&mut c.a, &mut c.b] {
+                p[0] += dx;
+                p[2] += dz;
+            }
+            for v in [&mut c.va, &mut c.vb] {
+                v[0] += vx;
+                v[2] += vz;
+            }
+            colored.push((id as u32, c));
+        }
+        positions.push((
+            id as u32,
+            [
+                s.initial_xz_m[0] + 0.5 * (base_t * 0.4).sin() + dx,
+                1.0,
+                s.initial_xz_m[1] + 0.45 * (base_t * 0.37).cos() + dz,
+            ],
+        ));
+    }
+    Ok((colored, positions))
 }

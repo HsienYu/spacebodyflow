@@ -1,0 +1,12 @@
+Running as unit: run-p2212006-i14720808.scope; invocation ID: 073931682edf49f1bf9b77bdab9c302a
+   Compiling sbf-core v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e8-multi/engine/crates/sbf-core)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.29s
+     Running tests/multi_e8.rs (target/debug/deps/multi_e8-69f0301d9647fed2)
+
+running 4 tests
+test take_v3_roundtrip_and_v2_fixture_play_identically ... ok
+test locked_and_alignment_need_one_person ... ok
+test v1_validation_and_bounds ... ok
+test every_person_influences_and_ids_are_bounded ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s

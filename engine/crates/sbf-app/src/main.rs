@@ -10,8 +10,9 @@ use sbf_app::{
     },
     center::{CenterPhase, CenterSampler},
     dancer_position_label, draw_view_controls, export_status, export_to_path, export_trail_to_path,
-    input_space_label, key_action, list_takes, load_settings, packet_age_label, range_key_action,
-    save_settings,
+    input_space_label, key_action, list_takes, load_settings,
+    multi::{TrackingMode, TrackingSettings, floor_hull, tracking_status},
+    packet_age_label, range_key_action, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
     storage::{
         DataStore, external_open_command, import_old_takes, list_all_takes, migrate_settings,
@@ -57,9 +58,13 @@ fn main() -> Result<(), String> {
     if args.len() == 3 && args[1] == "--screenshot-e7" {
         return screenshots_e7(PathBuf::from(&args[2]));
     }
+    if args.len() == 3 && args[1] == "--screenshot-e8" {
+        return screenshots_e8(PathBuf::from(&args[2]));
+    }
     let mut cam_a = None;
     let mut cam_b = None;
     let mut spacing = None;
+    let mut synthetic_count = None;
     let mut preview_fluid = false;
     let mut i = 1;
     while i < args.len() {
@@ -76,6 +81,13 @@ fn main() -> Result<(), String> {
             "--cam-b" => cam_b = Some(args[i + 1].clone()),
             "--spacing" => {
                 spacing = Some(args[i + 1].parse::<f32>().map_err(|_| "invalid spacing")?)
+            }
+            "--synthetic-count" => {
+                synthetic_count = Some(
+                    args[i + 1]
+                        .parse::<u8>()
+                        .map_err(|_| "invalid synthetic count")?,
+                )
             }
             _ => return Err(format!("Unknown option: {}", args[i])),
         }
@@ -104,6 +116,10 @@ fn main() -> Result<(), String> {
     }
     let state = AppState::new(settings)?;
     let mut app = App::new(state, storage);
+    if let Some(count) = synthetic_count {
+        app.tracking.synthetic_count = count;
+        app.tracking.validate()?;
+    }
     if preview_fluid {
         app.export_options.format = Format::FluidStl;
         app.preview_shape = true;
@@ -355,6 +371,10 @@ fn screenshot_pose(frame: u64, x: f32, z: f32) -> Packet {
         t_capture_ns: frame * 16_666_667,
         t_send_ns: frame * 16_666_667,
         space: Space::Room,
+        mode: None,
+        detected: 1,
+        outside: 0,
+        people: Vec::new(),
         joints: points
             .iter()
             .map(|(name, dx, y, dz)| Joint {
@@ -371,19 +391,18 @@ fn pelvis_xz(packet: &Packet) -> Option<[f32; 2]> {
     if packet.space != Space::Room {
         return None;
     }
-    if let Some(p) = packet
-        .joints
-        .iter()
-        .find(|j| j.name == "pelvis" && j.conf >= 0.3)
-    {
+    let people = packet.effective_people();
+    if people.len() != 1 {
+        return None;
+    }
+    let joints = &people[0].joints;
+    if let Some(p) = joints.iter().find(|j| j.name == "pelvis" && j.conf >= 0.3) {
         return Some([p.x, p.z]);
     }
-    let left = packet
-        .joints
+    let left = joints
         .iter()
         .find(|j| j.name == "left_hip" && j.conf >= 0.3)?;
-    let right = packet
-        .joints
+    let right = joints
         .iter()
         .find(|j| j.name == "right_hip" && j.conf >= 0.3)?;
     Some([(left.x + right.x) * 0.5, (left.z + right.z) * 0.5])
@@ -464,6 +483,21 @@ fn screenshot_app_with_dots(
         }]
     };
     let visible_caps = if app.show_dancer { caps } else { &[] };
+    let colored = if app.show_dancer {
+        app.state
+            .timeline
+            .as_ref()
+            .map(|t| t.colored_influencers())
+            .unwrap_or_else(|| app.state.engine.colored_influencers())
+    } else {
+        &[]
+    };
+    let area = if app.tracking.show_area {
+        app.area_outline().unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    renderer.set_overlays(colored, area);
     renderer.screenshot(
         path,
         &dots,
@@ -959,6 +993,50 @@ fn screenshots_e7(dir: PathBuf) -> Result<(), String> {
     )?;
     Ok(())
 }
+fn screenshots_e8(dir: PathBuf) -> Result<(), String> {
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dir = fs::canonicalize(dir).map_err(|e| e.to_string())?;
+    let storage = DataStore::open(dir.join("data"), dir.join("config.json"), false)?;
+    let mut settings = Settings::default();
+    settings.spacing_m = 0.2;
+    settings.room_to_volume_m = Some([1.0, 0.0, 1.0]);
+    let seed = AppState::new(settings.clone())?;
+    let dots = render::dots(seed.engine.lattice());
+    let mut renderer = pollster::block_on(Renderer::new(1280, 800, &dots, None))?;
+    let area = floor_hull(
+        include_bytes!("../../../../sensing/marks-example.json"),
+        [1.0, 0.0, 1.0],
+        0.0,
+    )?;
+    for (name, count, outside, expand) in [
+        ("multi-three-area.png", 3, 0, "Display"),
+        ("tracking-input-status.png", 4, 2, "all"),
+        ("locked-refusal.png", 3, 0, "Dancer"),
+    ] {
+        let mut state = AppState::new(settings.clone())?;
+        state.engine.step_synthetic_count(1.2, count)?;
+        let mut app = App::new(state, storage.clone());
+        app.tracking.mode = TrackingMode::Multi;
+        app.tracking.max_people = 4;
+        app.tracking.synthetic_count = count;
+        if name == "tracking-input-status.png" {
+            app.input_mode = InputMode::External;
+            app.synthetic = false;
+        }
+        app.tracked_count = count as usize;
+        app.outside_count = outside;
+        app.screenshot_area = Some(area.clone());
+        app.packet_rate = 59.8;
+        app.last_packet_at = Some(Instant::now());
+        if name == "locked-refusal.png" {
+            let mut locked = settings.clone();
+            locked.placement = PlacementMode::Locked;
+            app.status = app.state.engine.set_settings(locked).unwrap_err();
+        }
+        screenshot_app(&mut renderer, &mut app, &dir.join(name), expand)?;
+    }
+    Ok(())
+}
 fn metric_option(
     ui: &mut egui::Ui,
     label: &str,
@@ -1002,6 +1080,7 @@ struct App {
     draft: Settings,
     receiver: Option<UdpPoseReceiver>,
     last_packet: Option<Packet>,
+    last_center_packet: Option<Packet>,
     last_packet_at: Option<Instant>,
     source: String,
     space: Option<Space>,
@@ -1022,6 +1101,10 @@ struct App {
     selected_take: String,
     recording_start_step: usize,
     show_dancer: bool,
+    screenshot_area: Option<Vec<[f32; 3]>>,
+    tracking: TrackingSettings,
+    tracked_count: usize,
+    outside_count: u32,
     camera: Camera,
     style: DotStyle,
     shuttle: Shuttle,
@@ -1060,6 +1143,14 @@ struct App {
 }
 impl App {
     fn new(state: AppState, storage: DataStore) -> Self {
+        let (tracking, tracking_error) = match TrackingSettings::load(&storage.tracking_settings())
+        {
+            Ok(value) => (value, String::new()),
+            Err(e) => (
+                TrackingSettings::default(),
+                format!("Tracking settings reset: {e}"),
+            ),
+        };
         let draft = state.engine.settings().clone();
         let style = DotStyle::for_spacing(draft.spacing_m);
         let export_options = ExportOptions::ui_defaults(draft.spacing_m).0;
@@ -1085,6 +1176,7 @@ impl App {
             draft,
             receiver,
             last_packet: None,
+            last_center_packet: None,
             last_packet_at: None,
             source: "none".into(),
             space: None,
@@ -1095,14 +1187,18 @@ impl App {
             last_stats_packets: 0,
             synthetic: true,
             show_dancer: true,
+            screenshot_area: None,
+            tracking,
+            tracked_count: 0,
+            outside_count: 0,
             camera: Camera::default(),
             style,
             shuttle: Shuttle::default(),
-            status: if status.is_empty() {
-                root_error
-            } else {
-                status
-            },
+            status: [tracking_error, status, root_error]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("; "),
             input_mode: InputMode::Synthetic,
             supervisor,
             selected_a: String::new(),
@@ -1151,6 +1247,22 @@ impl App {
             self.status = e;
         }
     }
+    fn area_outline(&self) -> Result<Vec<[f32; 3]>, String> {
+        if let Some(area) = &self.screenshot_area {
+            return Ok(area.clone());
+        }
+        let offset = self
+            .state
+            .engine
+            .room_to_volume()
+            .or(self.state.engine.settings().room_to_volume_m)
+            .ok_or("Tracking area hidden: set center first")?;
+        let root = locate_root()
+            .map_err(|_| "Tracking area hidden: marks file unavailable".to_string())?;
+        let bytes = fs::read(root.join("sensing/marks.json"))
+            .map_err(|_| "Tracking area hidden: marks file unavailable".to_string())?;
+        floor_hull(&bytes, offset, 0.0)
+    }
     fn refresh_takes(&mut self) {
         let entries = match locate_root() {
             Ok(root) => list_all_takes(self.storage.root(), &root),
@@ -1176,6 +1288,7 @@ impl App {
                     .settings()
                     .to_json()
                     .and_then(|json| self.storage.save_settings_if_missing(json.as_bytes()));
+                let tracking_copy = self.tracking.save(&self.storage.tracking_settings());
                 if let Some(source) = &mut self.supervisor {
                     source.set_log_dir(self.storage.logs());
                 }
@@ -1194,6 +1307,9 @@ impl App {
                     ),
                     Err(e) => format!("Data folder changed, but settings could not be saved: {e}"),
                 };
+                if let Err(e) = tracking_copy {
+                    self.status.push_str(&format!("; tracking settings: {e}"));
+                }
             }
             Err(e) => self.status = e,
         }
@@ -1314,6 +1430,7 @@ impl App {
         self.input_mode = mode;
         self.synthetic = mode == InputMode::Synthetic;
         self.last_packet = None;
+        self.last_center_packet = None;
         self.last_packet_at = None;
         if mode == InputMode::Cameras && self.selected_a.is_empty() && self.selected_b.is_empty() {
             if let Some(s) = &mut self.supervisor {
@@ -1325,10 +1442,11 @@ impl App {
     }
     fn start_cameras(&mut self) {
         if let Some(s) = &mut self.supervisor {
-            if let Err(e) = s.start(
+            if let Err(e) = s.start_with_tracking(
                 &self.selected_a,
                 &self.selected_b,
                 &self.draft.pose_listen_addr,
+                &self.tracking,
             ) {
                 self.status = e;
             }
@@ -1369,14 +1487,11 @@ impl App {
             Err(e) => self.status = e,
         }
     }
-    fn can_set_center(&self, now: Instant) -> bool {
+    fn can_set_center(&self, _now: Instant) -> bool {
         self.state.timeline.is_none()
             && !self.state.recording
             && !self.synthetic
             && self.space == Some(Space::Room)
-            && self
-                .last_packet_at
-                .is_some_and(|t| now.duration_since(t) < Duration::from_secs(1))
             && (self.input_mode != InputMode::Cameras
                 || self
                     .supervisor
@@ -1386,6 +1501,17 @@ impl App {
     fn begin_set_center(&mut self, now: Instant) {
         if !self.can_set_center(now) {
             self.status = "Set center needs a live room-space stream".into();
+            return;
+        }
+        if self
+            .last_packet_at
+            .is_none_or(|t| now.duration_since(t) >= Duration::from_secs(1))
+            || self
+                .last_center_packet
+                .as_ref()
+                .is_none_or(|p| p.effective_people().len() != 1)
+        {
+            self.status = "Set center needs exactly one tracked person".into();
             return;
         }
         self.center_sampler = CenterSampler::new(self.center_countdown).unwrap();
@@ -1532,6 +1658,7 @@ impl App {
             });
         }
         ui.horizontal_wrapped(|ui| {
+            let prior_tracking = self.tracking.clone();
             ui.label("Input:");
             egui::ComboBox::from_id_salt("input-mode")
                 .selected_text(match self.input_mode { InputMode::Synthetic => "Synthetic dancer", InputMode::Cameras => "Cameras", InputMode::External => "External" })
@@ -1540,7 +1667,29 @@ impl App {
                         if ui.selectable_label(self.input_mode == mode, label).clicked() { self.set_input_mode(mode); }
                     }
                 });
+            if self.input_mode == InputMode::Synthetic {
+                ui.label("Dancers");
+                ui.add(egui::Slider::new(&mut self.tracking.synthetic_count,1..=4));
+            } else {
+                let before = self.tracking.clone();
+                ui.label("Tracking");
+                ui.selectable_value(&mut self.tracking.mode, TrackingMode::Single, "Single");
+                ui.selectable_value(&mut self.tracking.mode, TrackingMode::Multi, "Multi");
+                if self.tracking.mode == TrackingMode::Multi {
+                    ui.label("Max people");
+                    ui.add(egui::Slider::new(&mut self.tracking.max_people,1..=4));
+                }
+                if self.tracking.needs_restart(&before, self.input_mode == InputMode::Cameras &&
+                    self.supervisor.as_ref().is_some_and(|s| matches!(s.phase(),SourcePhase::Preparing | SourcePhase::Live))) {
+                    self.status = "Tracking changed; restarting sensing source".into();
+                    self.start_cameras();
+                }
+            }
+            if self.tracking != prior_tracking {
+                if let Err(e)=self.tracking.save(&self.storage.tracking_settings()) { self.status=e; }
+            }
             let mut open_calibration=false;
+            let mut start_cameras=false;
             if self.input_mode == InputMode::Cameras {
                 if let Some(s) = &mut self.supervisor {
                     for (label, selected) in [("A", &mut self.selected_a), ("B", &mut self.selected_b)] {
@@ -1549,7 +1698,7 @@ impl App {
                             .show_ui(ui, |ui| { for c in s.cameras() { ui.selectable_value(selected, c.id.clone(), &c.name).on_hover_text(&c.id); } });
                     }
                     if ui.button("Refresh").clicked() { if let Err(e) = s.refresh() { self.status = e; } }
-                    if ui.button("Start").clicked() { if let Err(e) = s.start(&self.selected_a, &self.selected_b, &self.draft.pose_listen_addr) { self.status = e; } }
+                    if ui.button("Start").clicked() { start_cameras=true; }
                     if ui.button("Stop").clicked() { s.stop(); }
                     if ui.button("Calibrate").clicked() { open_calibration=true; }
                     if !s.message().is_empty() { ui.label(format!("{:?}: {}", s.phase(), s.message())); }
@@ -1561,6 +1710,7 @@ impl App {
                     }
                 } else { ui.colored_label(egui::Color32::RED, "sensing/run-mac.sh missing"); }
             }
+            if start_cameras { self.start_cameras(); }
             if open_calibration { self.open_calibration(); }
             let center_label=if self.center_sampler.phase()==CenterPhase::Error{"Retry center"}else{"Set center"};
             if ui.add_enabled(self.can_set_center(now),egui::Button::new(center_label)).clicked(){self.begin_set_center(now);}
@@ -1572,6 +1722,7 @@ impl App {
             }
             if self.input_mode == InputMode::External { ui.label(format!("{} ({})", self.source, input_space_label(self.space))); }
             ui.label(format!("{:.1} packets/s  age {}  rejected {}", self.packet_rate, packet_age_label(self.last_packet_at.map(|t| now.duration_since(t))), self.rejected));
+            ui.label(tracking_status(self.tracked_count,self.outside_count));
         });
         ui.horizontal_wrapped(|ui| {
             let rec = if self.state.recording {
@@ -2410,10 +2561,16 @@ impl App {
             if let Some(p) = r.take_latest() {
                 self.center_sampler
                     .observe(now.duration_since(self.clock_origin), pelvis_xz(&p));
+                if p.effective_people().len() != 1 {
+                    self.center_sampler.reject_people_count();
+                }
+                self.tracked_count = p.effective_people().len();
+                self.outside_count = p.outside;
                 self.accepted += 1;
                 self.source = p.source.clone();
                 self.space = Some(p.space);
                 self.last_packet_at = Some(now);
+                self.last_center_packet = Some(p.clone());
                 self.last_packet = Some(p);
             }
             let counts = r.rejection_counts();
@@ -2435,9 +2592,14 @@ impl App {
             let start = Instant::now();
             for _ in 0..budget.steps {
                 if self.synthetic {
-                    self.state
-                        .engine
-                        .step_synthetic(self.state.engine.step_index() as f32 * FIXED_DT);
+                    if let Err(e) = self.state.engine.step_synthetic_count(
+                        self.state.engine.step_index() as f32 * FIXED_DT,
+                        self.tracking.synthetic_count,
+                    ) {
+                        self.status = e;
+                    }
+                    self.tracked_count = self.tracking.synthetic_count as usize;
+                    self.outside_count = 0;
                 } else {
                     let p = self.last_packet.take();
                     if let Err(e) = self.state.engine.step_with_pose(p) {
@@ -2501,6 +2663,11 @@ impl App {
             .handle_platform_output(&window, output.platform_output);
         let scale = window.scale_factor() as f32;
         let jobs = ctx.tessellate(output.shapes, scale);
+        let area = if self.tracking.show_area {
+            self.area_outline().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let r = self.renderer.as_mut().unwrap();
         r.set_preview_mesh(
             self.preview.generation(),
@@ -2532,6 +2699,16 @@ impl App {
         };
         let dots = render::dots(lat);
         let caps = if self.show_dancer { caps } else { &[] };
+        let colored = if self.show_dancer {
+            self.state
+                .timeline
+                .as_ref()
+                .map(|t| t.colored_influencers())
+                .unwrap_or_else(|| self.state.engine.colored_influencers())
+        } else {
+            &[]
+        };
+        r.set_overlays(colored, area);
         match self.surface.as_ref().unwrap().get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -2628,6 +2805,9 @@ impl App {
                     {
                         self.draft.placement = PlacementMode::Locked;
                         self.apply();
+                        if self.state.engine.settings().placement != PlacementMode::Locked {
+                            self.draft.placement = self.state.engine.settings().placement;
+                        }
                     }
                 });
                 if self.space == Some(Space::Camera) {
@@ -2637,7 +2817,7 @@ impl App {
                     self.apply();
                 }
                 if ui.button("Align").clicked() {
-                    if let Some(p) = &self.last_packet {
+                    if let Some(p) = &self.last_center_packet {
                         if let Err(e) = self.state.engine.align(p) {
                             self.status = e;
                         }
@@ -2693,6 +2873,18 @@ impl App {
                             .or_else(|| self.state.engine.dancer_position())
                     )
                 ));
+                let positions = self
+                    .state
+                    .timeline
+                    .as_ref()
+                    .map(|t| t.dancer_positions())
+                    .unwrap_or_else(|| self.state.engine.dancer_positions());
+                for (id, pos) in positions {
+                    ui.label(format!(
+                        "Person {id}: {:.2}, {:.2}, {:.2} m",
+                        pos[0], pos[1], pos[2]
+                    ));
+                }
             },
         );
         section(
@@ -2732,6 +2924,19 @@ impl App {
             expand == Some("all") || expand == Some("Display"),
             |ui| {
                 ui.checkbox(&mut self.show_dancer, "Show dancer");
+                if ui
+                    .checkbox(&mut self.tracking.show_area, "Tracking area")
+                    .changed()
+                {
+                    if let Err(e) = self.tracking.save(&self.storage.tracking_settings()) {
+                        self.status = e;
+                    }
+                }
+                if self.tracking.show_area {
+                    if let Err(hint) = self.area_outline() {
+                        ui.small(hint);
+                    }
+                }
                 if ui.button("Reset view").clicked() {
                     self.camera = Camera::default();
                 }
