@@ -1,0 +1,13 @@
+   Compiling sbf-core v0.1.0 (/home/uglycat/GitRepos/spacebodyflow-e8-mask/engine/crates/sbf-core)
+    Finished `release` profile [optimized] target(s) in 1.52s
+     Running tests/mask_capsules.rs (/tmp/claude-1000/-home-uglycat-GitRepos-spacebodyflow/e453f56b-b350-4b84-99bb-c769331fa9ef/scratchpad/e8-target/release/deps/mask_capsules-45dbebce731784db)
+
+running 5 tests
+test capsules_beyond_32_push_dots ... ok
+test print_golden_digests ... ignored, records golden digests
+test many_capsules_match_brute_force_reference ... ok
+test up_to_32_capsules_bit_identical_to_previous_mask ... ok
+test many_capsules_parallel_matches_single_thread ... ok
+
+test result: ok. 4 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.29s
+
