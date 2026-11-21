@@ -283,7 +283,7 @@ def _assignment(costs, threshold):
     return list(best[2])
 
 
-def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b):
+def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b, threshold_px=float('inf')):
     Ra, ta = pose_a; Rb, tb = pose_b
     R = Rb @ Ra.T; t = tb - R @ ta
     tx = np.array([[0, -t[2], t[1]], [t[2], 0, -t[0]], [-t[1], t[0], 0.]])
@@ -298,14 +298,43 @@ def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b):
         e = abs(xb @ lb) * .5 * (1/np.linalg.norm(lb[:2]) + 1/np.linalg.norm(la[:2]))
         errors.append(e)
     if len(errors) < 3: return float('inf')
-    return float(np.median(errors))
+    median_error = float(np.median(errors))
+    if median_error > threshold_px: return median_error
+    # A geometrically plausible epipolar line can still join two different
+    # people near the baseline. Both ankles then triangulate off the floor.
+    ankle_heights = []
+    for name in ('left_ankle', 'right_ankle'):
+        if name in a and name in b and min(a[name][1], b[name][1]) >= .5:
+            point = triangulate_two(a[name][0], b[name][0], Ka, *pose_a, Kb, *pose_b,
+                                    max_residual_px=20.)
+            if point is not None: ankle_heights.append(point[1])
+    if ankle_heights and not -.25 <= float(np.median(ankle_heights)) <= .35:
+        return float('inf')
+    return median_error
 
 
-def match_poses(views_a, views_b, Ka, pose_a, Kb, pose_b, threshold_px=6.):
-    """Global assignment by median symmetric epipolar error, rejecting >6 px."""
+def matching_threshold_px(calibration_rms_px=(0., 0.), override=None):
+    """Noise allowance plus combined calibration error, capped at the 5 px warning level."""
+    if len(calibration_rms_px) != 2 or any(not math.isfinite(r) or r < 0 for r in calibration_rms_px):
+        raise ValueError('calibration RMS must contain two finite nonnegative values')
+    if override is not None:
+        if not math.isfinite(override) or not 1 <= override <= 20:
+            raise ValueError('match threshold must be from 1 to 20 px')
+        return float(override)
+    return 8. + 1.5 * math.hypot(*(min(r, 5.) for r in calibration_rms_px))
+
+
+def match_poses(views_a, views_b, Ka, pose_a, Kb, pose_b, threshold_px=None,
+                calibration_rms_px=(0., 0.), diagnostics=None):
+    """Global epipolar assignment with a per-pair rejection threshold."""
+    threshold = matching_threshold_px(calibration_rms_px, threshold_px)
     for view in [*views_a, *views_b]: _validate_view(view)
-    costs = [[_epipolar_cost(a, b, Ka, pose_a, Kb, pose_b) for b in views_b] for a in views_a]
-    pairs = _assignment(costs, threshold_px)
+    costs = [[_epipolar_cost(a, b, Ka, pose_a, Kb, pose_b, threshold) for b in views_b] for a in views_a]
+    pairs = _assignment(costs, threshold)
+    if diagnostics is not None:
+        diagnostics.update(threshold_px=threshold,
+                           accepted_errors_px=[costs[i][j] for i, j in pairs],
+                           refused_pairs=sum(bool(row) and min(row) > threshold and math.isfinite(min(row)) for row in costs))
     return pairs, [i for i in range(len(views_a)) if all(i != x for x, _ in pairs)], [j for j in range(len(views_b)) if all(j != y for _, y in pairs)]
 
 
@@ -330,11 +359,14 @@ def _body_position(joints):
 
 class MultiPersonTracker:
     """Associate detections across views, then to persistent 3D person tracks."""
-    def __init__(self, Ka, pose_a, Kb, pose_b, area, mode='single', max_people=4):
+    def __init__(self, Ka, pose_a, Kb, pose_b, area, mode='single', max_people=4,
+                 calibration_rms_px=(0., 0.), match_threshold_px=None):
         if mode not in ('single', 'multi'): raise ValueError('people must be single or multi')
         if not isinstance(max_people, int) or not 1 <= max_people <= 4: raise ValueError('max people must be 1 to 4')
         self.Ka, self.a, self.Kb, self.b = Ka, pose_a, Kb, pose_b
         self.area, self.mode, self.max_people = area, mode, max_people
+        self.calibration_rms_px = calibration_rms_px
+        self.match_threshold_px = matching_threshold_px(calibration_rms_px, match_threshold_px)
         self.tracks = {}; self.next_id = 0; self.id_switches = 0
 
     def _fuse(self, tracker, a, b, t_ns):
@@ -346,7 +378,9 @@ class MultiPersonTracker:
         return joints
 
     def process(self, views_a, views_b, t_ns):
-        pairs, unmatched_a, unmatched_b = match_poses(views_a, views_b, self.Ka, self.a, self.Kb, self.b)
+        diagnostics = {}
+        pairs, unmatched_a, unmatched_b = match_poses(views_a, views_b, self.Ka, self.a, self.Kb, self.b,
+                                                      self.match_threshold_px, diagnostics=diagnostics)
         detected = len(pairs) + len(unmatched_a) + len(unmatched_b)
         for ident, track in list(self.tracks.items()):
             if t_ns - track['seen'] > 1_000_000_000: del self.tracks[ident]
@@ -364,7 +398,18 @@ class MultiPersonTracker:
             track = self.tracks[ident]
             dt = max(0, (t_ns - track['seen']) / 1e9)
             predicted = track['position3d'] + track['velocity'] * dt
-            costs.append([float(np.linalg.norm(predicted - item[4])) if np.linalg.norm(item[4] - track['position3d']) <= 3*max(dt, .033) + .06 else float('inf') for item in candidates])
+            row = []
+            for item in candidates:
+                if _joint_position(item[3], 'pelvis') is None:
+                    observed = item[2]
+                    distance = np.linalg.norm(observed - track['position'])
+                    predicted_distance = np.linalg.norm(observed - predicted[[0, 2]])
+                else:
+                    observed = item[4]
+                    distance = np.linalg.norm(observed - track['position3d'])
+                    predicted_distance = np.linalg.norm(observed - predicted)
+                row.append(float(predicted_distance) if distance <= 3*max(dt, .033) + .06 else float('inf'))
+            costs.append(row)
         assigned = _assignment(costs, 1.0)
         used = set()
         seen_ids = set()
@@ -372,6 +417,8 @@ class MultiPersonTracker:
             ident = track_ids[row]; track = self.tracks[ident]; i, j, position, _, pelvis = candidates[col]
             joints = self._fuse(track['joints_tracker'], views_a[i], views_b[j], t_ns)
             dt = max((t_ns - track['seen']) / 1e9, .001)
+            if _joint_position(joints, 'pelvis') is None:
+                pelvis = np.array([position[0], track['position3d'][1], position[1]])
             track['velocity'] = .5*track['velocity'] + .5*(pelvis-track['position3d'])/dt
             track['position'] = position; track['position3d'] = pelvis; track['seen'] = t_ns; track['joints'] = joints
             used.add(col); seen_ids.add(ident)
@@ -384,6 +431,8 @@ class MultiPersonTracker:
                 self.id_switches += 1
             tracker = JointTracker(self.Ka, self.a, self.b, self.Kb)
             joints = self._fuse(tracker, views_a[i], views_b[j], t_ns)
+            if _joint_position(joints, 'pelvis') is None:
+                pelvis = np.array([position[0], 1., position[1]])
             ident = self.next_id; self.next_id += 1
             self.tracks[ident] = dict(position=position, position3d=pelvis, velocity=np.zeros(3), seen=t_ns, joints=joints, joints_tracker=tracker, entered=t_ns)
             seen_ids.add(ident)
@@ -419,7 +468,8 @@ class MultiPersonTracker:
         outside += sum(not self.area.contains(item[2]) for col, item in enumerate(candidates) if col not in used)
         visible = [dict(id=ident, joints=self.tracks[ident]['joints']) for ident in sorted(seen_ids, key=lambda ident: (self.tracks[ident]['entered'], ident))]
         limit = 1 if self.mode == 'single' else self.max_people
-        return dict(people=visible[:limit], detected=detected, outside=min(outside, detected), unmatched_a=len(unmatched_a), unmatched_b=len(unmatched_b), id_switches=self.id_switches)
+        return dict(people=visible[:limit], detected=detected, outside=min(outside, detected), unmatched_a=len(unmatched_a), unmatched_b=len(unmatched_b), id_switches=self.id_switches,
+                    accepted_errors_px=diagnostics['accepted_errors_px'], refused_pairs=diagnostics['refused_pairs'])
 
 
 def validate_message(msg):

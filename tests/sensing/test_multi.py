@@ -105,7 +105,7 @@ def test_crossing_keeps_ids():
         positions = [(.3 + .065*n, .75), (1.7 - .065*n, .82)]
         r = step(p, positions, positions[::-1], 1_000_000_000 + n*33_000_000, .15)
         assert len(r['people']) == 2
-        by_z = sorted(r['people'], key=lambda person: next(j['z'] for j in person['joints'] if j['name']=='pelvis'))
+        by_z = sorted(r['people'], key=lambda person: next(j['z'] for j in person['joints'] if j['name'] in ('pelvis','left_ankle')))
         for i, person in enumerate(by_z): history[i].append(person['id'])
     assert len(set(history[0])) == len(set(history[1])) == 1
     assert history[0][0] != history[1][0]
@@ -183,3 +183,68 @@ def test_detector_keeps_each_pose_separate():
     assert len(poses) == 2
     assert poses[0]['pelvis'][0][0] == 320
     assert poses[1]['pelvis'][0][0] == 960
+
+
+def test_four_people_match_at_three_pixel_noise():
+    positions = [(.35, .4), (1.55, .5), (.4, 1.55), (1.6, 1.6)]
+    for trial in range(30):
+        a = [view(skeleton(*pt), A, 3, trial*50+i) for i, pt in enumerate(positions)]
+        b = [view(skeleton(*pt), B, 3, trial*50+20+i) for i, pt in enumerate(reversed(positions))]
+        assert match_poses(a, b, K, A, K, B) == ([(0,3),(1,2),(2,1),(3,0)], [], [])
+
+
+def test_four_people_match_at_five_pixel_noise_and_four_pixel_calibration_rms():
+    positions = [(.35, .4), (1.55, .5), (.4, 1.55), (1.6, 1.6)]
+    for trial in range(30):
+        a = [view(skeleton(*pt), A, 5, trial*50+i) for i, pt in enumerate(positions)]
+        b = [view(skeleton(*pt), B, 5, trial*50+20+i) for i, pt in enumerate(reversed(positions))]
+        assert match_poses(a, b, K, A, K, B, calibration_rms_px=(4,4)) == ([(0,3),(1,2),(2,1),(3,0)], [], [])
+
+
+def test_similar_but_inconsistent_people_still_refused_with_calibration_rms():
+    a = [view(skeleton(.8,.8), A)]
+    b = [view(skeleton(1.3,.8), B)]
+    diagnostics = {}
+    assert match_poses(a, b, K, A, K, B, calibration_rms_px=(4,4), diagnostics=diagnostics) == ([], [0], [0])
+    assert diagnostics['refused_pairs'] == 1
+    assert diagnostics['accepted_errors_px'] == []
+
+
+def test_crossing_at_four_tenths_separation_with_three_pixel_noise():
+    for trial in range(10):
+        p = MultiPersonTracker(K, A, K, B, TrackingArea.from_marks(FLOOR), 'multi', 4,
+                               calibration_rms_px=(3,3))
+        history = [[], []]
+        for n in range(21):
+            positions = [(.3 + .065*n, .6), (1.7 - .065*n, 1.0)]
+            a = [view(skeleton(*pt), A, 3, trial*10000+n*10+i) for i, pt in enumerate(positions)]
+            b = [view(skeleton(*pt), B, 3, trial*10000+n*10+100+i) for i, pt in enumerate(positions[::-1])]
+            r = p.process(a, b, 1_000_000_000 + n*33_000_000)
+            assert len(r['people']) == 2
+            by_z = sorted(r['people'], key=lambda person: next(j['z'] for j in person['joints'] if j['name'] in ('pelvis','left_ankle')))
+            for i, person in enumerate(by_z): history[i].append(person['id'])
+        assert len(set(history[0])) == len(set(history[1])) == 1
+        assert history[0][0] != history[1][0]
+
+
+def test_match_threshold_override_cli_and_diagnostics(monkeypatch):
+    import main
+    captured = []
+    monkeypatch.setattr(main, 'run', captured.append)
+    monkeypatch.setattr(sys, 'argv', ['main.py', '--match-threshold-px', '12.5'])
+    main.main()
+    assert captured[0].match_threshold_px == 12.5
+
+
+def test_match_diagnostics_feed_log_fields():
+    import main
+    p = MultiPersonTracker(K, A, K, B, TrackingArea.from_marks(FLOOR), 'multi', 4,
+                           calibration_rms_px=(4,4))
+    a = [view(skeleton(.5,.5), A), view(skeleton(.3,1.6), A)]
+    b = [view(skeleton(.5,.5), B), view(skeleton(1.3,.8), B)]
+    result = p.process(a, b, 1_000_000_000)
+    assert result['refused_pairs'] == 1
+    assert len(result['accepted_errors_px']) == 1
+    fields = main.matching_log_fields(result['accepted_errors_px'], result['refused_pairs'])
+    assert 'epipolar_median_px=' in fields and fields.endswith('refused_pairs=1')
+    assert main.matching_log_fields([], 0) == 'epipolar_median_px=n/a refused_pairs=0'

@@ -23,6 +23,11 @@ from core import NAMES, TrackingArea, MultiPersonTracker, Pairer, PoseSender, ca
 HERE=Path(__file__).resolve().parent
 
 
+def matching_log_fields(errors_px, refused_pairs):
+    median = f'{float(np.median(errors_px)):.1f}' if errors_px else 'n/a'
+    return f'epipolar_median_px={median} refused_pairs={refused_pairs}'
+
+
 def devices():
     p=subprocess.run([str(HERE/'camera-capture'),'--list'],capture_output=True,text=True,check=True)
     return json.loads(p.stdout)
@@ -225,8 +230,11 @@ def run(args):
                                   (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
                                   np.asarray(cals[1]['intrinsics']),
                                   (np.asarray(cals[1]['rotation']),np.asarray(cals[1]['translation'])),
-                                  TrackingArea.from_marks(marks,args.area_margin),args.people,args.max_people)
-        pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0
+                                  TrackingArea.from_marks(marks,args.area_margin),args.people,args.max_people,
+                                  calibration_rms_px=(cals[0]['rms_px'],cals[1]['rms_px']),
+                                  match_threshold_px=args.match_threshold_px)
+        print(f'Matching threshold: {tracker.match_threshold_px:.1f} px',flush=True)
+        pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; epipolar_errors=[]; refused_pairs=0
         last_report=time.monotonic(); last_seen=time.monotonic()
         try:
             while True:
@@ -244,13 +252,14 @@ def run(args):
                     msg=sender.send(t_capture,payload,mode=args.people,detected=result['detected'],outside=result['outside'],stream_version=args.stream_version)
                     pairs+=1; misses+=not bool(selected); skews.append(skew/1e6); latencies.append((msg['t_send_ns']-t_capture)/1e6)
                     people+=len(selected); outside+=result['outside']; unmatched_a+=result['unmatched_a']; unmatched_b+=result['unmatched_b']
+                    epipolar_errors.extend(result['accepted_errors_px']); refused_pairs+=result['refused_pairs']
                     for person in selected:
                         for j in person['joints']: writer.writerow([msg['frame'],t_capture,person['id'],j['name'],j['x'],j['y'],j['z'],j['conf']])
                 now=time.monotonic()
                 if now-last_report>=1:
                     duration=now-last_report
-                    logging.info('fps_a=%.1f fps_b=%.1f pair_rate=%.1f skew_ms_p95=%.1f latency_ms_p95=%.1f tracking_loss_pct=%.1f dropped_a=%d dropped_b=%d people=%.1f outside=%d id_switches=%d unmatched_a=%d unmatched_b=%d',counts['a']/duration,counts['b']/duration,pairs/duration,float(np.percentile(skews,95)) if skews else 0,float(np.percentile(latencies,95)) if latencies else 0,100*misses/max(1,pairs),pairer.dropped_a,pairer.dropped_b,people/max(1,pairs),outside,tracker.id_switches,unmatched_a,unmatched_b)
-                    stream.flush(); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; last_report=now
+                    logging.info('fps_a=%.1f fps_b=%.1f pair_rate=%.1f skew_ms_p95=%.1f latency_ms_p95=%.1f tracking_loss_pct=%.1f dropped_a=%d dropped_b=%d people=%.1f outside=%d id_switches=%d unmatched_a=%d unmatched_b=%d %s',counts['a']/duration,counts['b']/duration,pairs/duration,float(np.percentile(skews,95)) if skews else 0,float(np.percentile(latencies,95)) if latencies else 0,100*misses/max(1,pairs),pairer.dropped_a,pairer.dropped_b,people/max(1,pairs),outside,tracker.id_switches,unmatched_a,unmatched_b,matching_log_fields(epipolar_errors,refused_pairs))
+                    stream.flush(); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; epipolar_errors=[]; refused_pairs=0; last_report=now
         except KeyboardInterrupt: pass
         finally:
             stop.set(); sender.close(); stream.close()
@@ -273,6 +282,11 @@ def main():
         except ValueError as exc: raise argparse.ArgumentTypeError('area margin must be finite and nonnegative') from exc
         if not np.isfinite(margin) or margin<0: raise argparse.ArgumentTypeError('area margin must be finite and nonnegative')
         return margin
+    def match_threshold(value):
+        try: threshold=float(value)
+        except ValueError as exc: raise argparse.ArgumentTypeError('match threshold must be from 1 to 20 px') from exc
+        if not np.isfinite(threshold) or not 1<=threshold<=20: raise argparse.ArgumentTypeError('match threshold must be from 1 to 20 px')
+        return threshold
     parser.add_argument('--list-cameras',action='store_true')
     parser.add_argument('--calibrate',action='store_true')
     parser.add_argument('--calibrate-from-clicks',type=Path)
@@ -285,6 +299,7 @@ def main():
     parser.add_argument('--max-people',type=max_people,default=4)
     parser.add_argument('--area-margin',type=area_margin,default=0.)
     parser.add_argument('--stream-version',type=int,choices=(0,1),default=1)
+    parser.add_argument('--match-threshold-px',type=match_threshold)
     args=parser.parse_args()
     try: run(args)
     except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
