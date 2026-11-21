@@ -1,0 +1,28 @@
+Running as unit: run-p662861-i13272084.scope; invocation ID: 94f832edd0444cc28d768f45cf19c30a
+   Compiling sbf-export v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-export)
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `release` profile [optimized] target(s) in 6.63s
+     Running tests/oracle_e7.rs (target/release/deps/oracle_e7-28a11cf7f3820217)
+
+running 1 test
+kind|smoothness/style|format|triangles|bytes|seconds|components|closed
+A|0.00|stl|1812764|90638284|5.588|824|ok
+A|0.00|ply|1812764|154085175|7.618|824|ok
+A|0.00|glb|1812764|130519776|6.427|824|ok
+A|0.65|stl|1352028|67601484|4.199|1|ok
+A|0.65|ply|1352028|114922615|5.797|1|ok
+A|0.65|glb|1352028|97346788|4.918|1|ok
+A|1.00|stl|1152416|57620884|3.619|1|ok
+A|1.00|ply|1152416|97955595|4.964|1|ok
+A|1.00|glb|1152416|82974724|4.259|1|ok
+BBOX|swept|x=393.9..2989.6|y=-1020.3..2964.0|z=1086.7..2691.7|millimetres
+B|swept|stl|398856|19942884|1.106|1|ok
+B|swept|ply|398856|33902994|1.579|1|ok
+B|swept|glb|398856|28718400|1.305|1|ok
+BBOX|flow-lines|x=660.1..2632.8|y=-838.9..2739.0|z=1272.7..2501.1|millimetres
+B|flow-lines|stl|337472|16873684|0.872|300|ok
+B|flow-lines|ply|337472|28685354|1.272|300|ok
+B|flow-lines|glb|337472|24298752|1.043|300|ok
+test local_oracle_e7_table ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 52.12s

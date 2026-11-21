@@ -871,6 +871,7 @@ pub fn trail_mesh(
     let mut samples = 0usize;
     let mut points = Vec::new();
     let mut seen = HashSet::new();
+    let mut range_start_positions = None::<Vec<[f32; 3]>>;
     let mut frames = Vec::<Vec<[f32; 3]>>::new();
     let quant = take.settings.spacing_m * 0.5;
     replay_sampled(
@@ -886,13 +887,16 @@ pub fn trail_mesh(
             );
             match options.style {
                 TrailStyle::SweptVolume => {
-                    for (rest, pos) in lattice.rest().iter().zip(lattice.positions()) {
-                        if threshold.is_some_and(|limit| {
-                            (0..3)
-                                .map(|axis| (pos[axis] - rest[axis]).powi(2))
-                                .sum::<f32>()
-                                <= limit
-                        }) {
+                    if range_start_positions.is_none() {
+                        range_start_positions = Some(lattice.positions().to_vec());
+                        return Ok(());
+                    }
+                    let start_positions = range_start_positions.as_ref().unwrap();
+                    for (start, pos) in start_positions.iter().zip(lattice.positions()) {
+                        let movement_sq = (0..3)
+                            .map(|axis| (pos[axis] - start[axis]).powi(2))
+                            .sum::<f32>();
+                        if movement_sq <= threshold.unwrap_or(0.0) {
                             continue;
                         }
                         let key = pos.map(|value| (value / quant).round() as i32);

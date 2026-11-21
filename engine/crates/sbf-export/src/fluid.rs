@@ -540,6 +540,20 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
 fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     dot(sub(a, b), sub(a, b)).sqrt()
 }
+fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(v: [f32; 3]) -> [f32; 3] {
+    mul(v, dot(v, v).sqrt().recip())
+}
+fn tube_triangle(mesh: &mut FluidMesh, points: [[f32; 3]; 3], normals: [[f32; 3]; 3]) {
+    mesh.triangles.push(points);
+    mesh.vertex_normals.push(normals);
+}
 fn catmull(a: [f32; 3], b: [f32; 3], c: [f32; 3], d: [f32; 3], t: f32) -> [f32; 3] {
     let t2 = t * t;
     let t3 = t2 * t;
@@ -631,23 +645,25 @@ pub fn flow_line_mesh_with_cancel(
         if knots.len() < 2 {
             continue;
         }
-        let mut centers = vec![path[0]];
+        let mut centers = vec![knots[0]];
         for i in 0..knots.len() - 1 {
             let a = knots[i.saturating_sub(1)];
             let b = knots[i];
             let c = knots[i + 1];
             let d = knots[(i + 2).min(knots.len() - 1)];
-            for subdivision in 1..=4 {
-                let target = catmull(a, b, c, d, subdivision as f32 / 4.0);
-                let prior = *centers.last().unwrap();
-                let steps = (distance(prior, target) / (radius_m * 0.5)).ceil().max(1.0) as usize;
-                if steps > 100_000 || centers.len() + steps > 200_000 {
-                    return Err(ExportError::TooLarge);
-                }
-                for n in 1..=steps {
-                    centers.push(add(prior, mul(sub(target, prior), n as f32 / steps as f32)));
+            let subdivisions = (distance(b, c) / (radius_m * 0.75)).ceil().max(4.0) as usize;
+            if subdivisions > 100_000 || centers.len() + subdivisions > 200_000 {
+                return Err(ExportError::TooLarge);
+            }
+            for subdivision in 1..=subdivisions {
+                let target = catmull(a, b, c, d, subdivision as f32 / subdivisions as f32);
+                if distance(*centers.last().unwrap(), target) >= radius_m * 0.1 {
+                    centers.push(target);
                 }
             }
+        }
+        if distance(*centers.last().unwrap(), *knots.last().unwrap()) >= radius_m * 0.1 {
+            centers.push(*knots.last().unwrap());
         }
         let center_count = centers.len();
         total_centers = total_centers
@@ -656,35 +672,102 @@ pub fn flow_line_mesh_with_cancel(
         if total_centers > 2_000_000 {
             return Err(ExportError::TooLarge);
         }
-        let snapshot = Snapshot {
-            volume_size_m: [1000.0; 3],
-            spacing_m: radius_m,
-            rest: centers.clone(),
-            position: centers,
-            velocity: vec![[0.0; 3]; center_count],
-        };
-        let part = fluid_mesh_with_cancel(
-            &snapshot,
-            Selection::All,
-            FluidOptions {
-                smoothness: 0.5,
-                detail_m: Some(radius_m * 0.5),
-                radius_m: Some(radius_m * 1.2),
-                remove_below_m3: 0.0,
-            },
-            cancel,
-        )?;
+        if center_count < 2 {
+            continue;
+        }
+        const SIDES: usize = 16;
+        let triangles_needed = 2 * SIDES * center_count;
         if mesh
             .triangles
             .len()
-            .checked_add(part.triangles.len())
+            .checked_add(triangles_needed)
             .is_none_or(|n| n > MAX_TRIANGLES)
         {
             return Err(ExportError::TooLarge);
         }
-        mesh.components += part.components;
-        mesh.triangles.extend(part.triangles);
-        mesh.vertex_normals.extend(part.vertex_normals);
+        let tangents: Vec<_> = (0..center_count)
+            .map(|i| {
+                let before = centers[i.saturating_sub(1)];
+                let after = centers[(i + 1).min(center_count - 1)];
+                unit(sub(after, before))
+            })
+            .collect();
+        let mut normal = {
+            let t = tangents[0];
+            let axis = if t[0].abs() < 0.8 {
+                [1.0, 0.0, 0.0]
+            } else {
+                [0.0, 1.0, 0.0]
+            };
+            unit(cross(t, axis))
+        };
+        let mut rings = Vec::<Vec<[f32; 3]>>::with_capacity(center_count);
+        let mut radial = Vec::<Vec<[f32; 3]>>::with_capacity(center_count);
+        for (i, &center) in centers.iter().enumerate() {
+            if i > 0 {
+                let projected = sub(normal, mul(tangents[i], dot(normal, tangents[i])));
+                if dot(projected, projected) > 1e-8 {
+                    normal = unit(projected);
+                } else {
+                    let t = tangents[i];
+                    let axis = if t[0].abs() < 0.8 {
+                        [1.0, 0.0, 0.0]
+                    } else {
+                        [0.0, 1.0, 0.0]
+                    };
+                    normal = unit(cross(t, axis));
+                }
+            }
+            let binormal = cross(tangents[i], normal);
+            let directions: Vec<_> = (0..SIDES)
+                .map(|j| {
+                    let angle = std::f32::consts::TAU * j as f32 / SIDES as f32;
+                    add(mul(normal, angle.cos()), mul(binormal, angle.sin()))
+                })
+                .collect();
+            rings.push(
+                directions
+                    .iter()
+                    .map(|&v| add(center, mul(v, radius_m)))
+                    .collect(),
+            );
+            radial.push(directions);
+        }
+        for i in 0..center_count - 1 {
+            for j in 0..SIDES {
+                let next = (j + 1) % SIDES;
+                let a = rings[i][j];
+                let b = rings[i][next];
+                let c = rings[i + 1][j];
+                let d = rings[i + 1][next];
+                let na = radial[i][j];
+                let nb = radial[i][next];
+                let nc = radial[i + 1][j];
+                let nd = radial[i + 1][next];
+                tube_triangle(&mut mesh, [a, b, c], [na, nb, nc]);
+                tube_triangle(&mut mesh, [b, d, c], [nb, nd, nc]);
+            }
+        }
+        let start_normal = mul(tangents[0], -1.0);
+        let end_normal = tangents[center_count - 1];
+        for j in 0..SIDES {
+            let next = (j + 1) % SIDES;
+            tube_triangle(
+                &mut mesh,
+                [centers[0], rings[0][next], rings[0][j]],
+                [start_normal; 3],
+            );
+            tube_triangle(
+                &mut mesh,
+                [
+                    centers[center_count - 1],
+                    rings[center_count - 1][j],
+                    rings[center_count - 1][next],
+                ],
+                [end_normal; 3],
+            );
+        }
+        mesh.components += 1;
     }
     if mesh.triangles.is_empty() {
         return Err(ExportError::EmptySurface);

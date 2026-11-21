@@ -201,6 +201,72 @@ fn flow_line_selection_respects_displaced_only_threshold() {
     );
 }
 #[test]
+fn swept_range_excludes_preexisting_static_dot_and_keeps_range_mover() {
+    use sbf_core::take::DotState;
+    use sbf_export::{Selection, fluid::FluidOptions};
+    use std::sync::atomic::AtomicUsize;
+    let mut settings = Settings::default();
+    settings.volume_size_m = [1.0; 3];
+    settings.spacing_m = 0.2;
+    settings.initial_xz_m = [0.5, 0.5];
+    settings.keyframe_interval_steps = 1;
+    let mut engine = Engine::new(settings).unwrap();
+    let moving_index = engine.lattice().rest().len() - 1;
+    engine.start_recording().unwrap();
+    for _ in 0..3 {
+        engine.step_with_pose(None).unwrap();
+    }
+    let mut take = engine.stop_recording().unwrap();
+    let stale = DotState {
+        index: 0,
+        position: [-2.0, 0.0, 0.0],
+        velocity: [0.0; 3],
+    };
+    let mover = DotState {
+        index: moving_index as u32,
+        position: [2.0, 1.0, 1.0],
+        velocity: [0.0; 3],
+    };
+    take.keyframes[0].dots[0] = stale.clone();
+    take.keyframes[1].dots = vec![stale.clone()];
+    take.keyframes[2].dots = vec![stale.clone(), mover.clone()];
+    take.keyframes[3].dots = vec![stale, mover];
+    let range = TrailRange::new(1, 3, take.steps.len()).unwrap();
+    for selection in [
+        Selection::All,
+        Selection::Displaced {
+            threshold_m: Some(0.1),
+        },
+    ] {
+        let built = trail_mesh(
+            &take,
+            range,
+            selection,
+            FluidOptions::default(),
+            TrailOptions {
+                style: TrailStyle::SweptVolume,
+                sample_every_steps: 1,
+                ..Default::default()
+            },
+            None,
+            &AtomicUsize::new(0),
+        )
+        .unwrap();
+        let min_x = built
+            .mesh
+            .triangles
+            .iter()
+            .flat_map(|t| t.iter())
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            min_x > 1.0,
+            "pre-In static dot leaked into swept volume: min_x={min_x}"
+        );
+        assert!(built.mesh.source_dots > 0, "range mover was excluded");
+    }
+}
+#[test]
 fn trail_destinations_follow_style_format_and_collision_rules() {
     use sbf_app::{ExportDestination, Format};
     let dir = std::env::temp_dir().join(format!("sbf-e7-naming-{}", std::process::id()));

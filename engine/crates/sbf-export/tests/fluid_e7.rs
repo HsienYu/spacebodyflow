@@ -72,6 +72,32 @@ fn written_stl_triangles(bytes: &[u8]) -> Vec<[[f32; 3]; 3]> {
 }
 
 #[test]
+fn flow_tube_is_compact_closed_and_robust_to_stationary_stretches() {
+    use sbf_export::fluid::flow_line_mesh;
+    let path = vec![
+        [0.0, 0.0, 0.0],
+        [0.15, 0.0, 0.0],
+        [0.15, 0.0, 0.0],
+        [0.15, 0.0, 0.0],
+        [0.3, 0.1, 0.0],
+        [0.45, 0.15, 0.1],
+    ];
+    let built = flow_line_mesh(&[path.clone()], 0.025, 0.01, 1).unwrap();
+    assert!(
+        built.mesh.triangles.len() < 2000,
+        "flow tube is too dense: {} triangles",
+        built.mesh.triangles.len()
+    );
+    let mut stl = Vec::new();
+    write_fluid_stl(&built.mesh, &mut stl).unwrap();
+    exact_closed(&written_stl_triangles(&stl));
+    let again = flow_line_mesh(&[path], 0.025, 0.01, 1).unwrap();
+    let mut same = Vec::new();
+    write_fluid_stl(&again.mesh, &mut same).unwrap();
+    assert_eq!(stl, same);
+}
+
+#[test]
 fn fluid_single_dot_is_closed_near_analytic_iso_sphere() {
     let mesh = fluid_mesh(&snapshot(&[[0.5, 0.5, 0.5]]), Selection::All, options(0.5)).unwrap();
     exact_closed(&mesh.triangles);

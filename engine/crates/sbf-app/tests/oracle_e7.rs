@@ -167,6 +167,29 @@ fn local_oracle_e7_table() {
         )
         .unwrap();
         let build_seconds = start.elapsed().as_secs_f64();
+        let mut min = [f32::INFINITY; 3];
+        let mut max = [f32::NEG_INFINITY; 3];
+        for point in built
+            .mesh
+            .triangles
+            .iter()
+            .flat_map(|triangle| triangle.iter())
+        {
+            for axis in 0..3 {
+                min[axis] = min[axis].min(point[axis]);
+                max[axis] = max[axis].max(point[axis]);
+            }
+        }
+        println!(
+            "BBOX|{}|x={:.1}..{:.1}|y={:.1}..{:.1}|z={:.1}..{:.1}|millimetres",
+            style.label(),
+            min[0] * 1000.0,
+            max[0] * 1000.0,
+            min[1] * 1000.0,
+            max[1] * 1000.0,
+            min[2] * 1000.0,
+            max[2] * 1000.0
+        );
         for format in ["stl", "ply", "glb"] {
             let start = Instant::now();
             let path = dir.join(format!("trail-{}-{format}.{format}", style.label()));

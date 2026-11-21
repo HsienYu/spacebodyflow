@@ -1,0 +1,12 @@
+Running as unit: run-p675610-i13233236.scope; invocation ID: 979addd611024381962b45f69b1ed3e4
+   Compiling sbf-app v0.1.0 (/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app)
+    Finished `release` profile [optimized] target(s) in 4.56s
+     Running `target/release/sbf-app --screenshot-e7 crates/sbf-app/results/screenshots-e7`
+GPU: AMD Radeon 8060S Graphics (RADV STRIX_HALO) (Vulkan)
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/fluid-smoothness-0.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/fluid-smoothness-default.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/fluid-smoothness-1.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/trail-range.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/trail-swept-preview.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/trail-flow-lines-preview.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked
+screenshot=/home/uglycat/orca/workspaces/spacebodyflow/sbf-e6-fixes/engine/crates/sbf-app/results/screenshots-e7/trail-flow-lines-closeup.png dancer_position=Some([1.7444595, 1.0, 1.9486582]) placement=Locked

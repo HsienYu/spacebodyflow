@@ -394,6 +394,15 @@ fn screenshot_app(
     path: &std::path::Path,
     expand: &str,
 ) -> Result<(), String> {
+    screenshot_app_with_dots(renderer, app, path, expand, true)
+}
+fn screenshot_app_with_dots(
+    renderer: &mut Renderer,
+    app: &mut App,
+    path: &std::path::Path,
+    expand: &str,
+    show_dots: bool,
+) -> Result<(), String> {
     let ctx = egui::Context::default();
     if let Some(calibration) = &mut app.calibration {
         calibration.poll(&ctx);
@@ -445,7 +454,15 @@ fn screenshot_app(
             app.state.engine.settings(),
         )
     };
-    let dots = render::dots(lat);
+    let dots = if show_dots {
+        render::dots(lat)
+    } else {
+        vec![render::Dot {
+            rest: [1000.0, 1000.0, 1000.0, 0.0],
+            pos: [1000.0, 1000.0, 1000.0, 0.0],
+            vel: [0.0; 4],
+        }]
+    };
     let visible_caps = if app.show_dancer { caps } else { &[] };
     renderer.screenshot(
         path,
@@ -862,6 +879,84 @@ fn screenshots_e7(dir: PathBuf) -> Result<(), String> {
         );
         screenshot_app(&mut renderer, &mut app, &dir.join(name), "Export")?;
     }
+    app.trail_options.style = TrailStyle::FlowLines;
+    app.trail_options.max_paths = 3;
+    app.preview_dropped.store(0, Ordering::Relaxed);
+    let take = app.state.timeline.as_ref().unwrap().take();
+    let mut frames = Vec::new();
+    sbf_app::replay_sampled(
+        take,
+        range,
+        app.trail_options.sample_every_steps,
+        None,
+        |_, lattice| {
+            frames.push(lattice.positions().to_vec());
+            Ok(())
+        },
+    )?;
+    let distance = |a: [f32; 3], b: [f32; 3]| -> f32 {
+        (0..3)
+            .map(|axis| (a[axis] - b[axis]).powi(2))
+            .sum::<f32>()
+            .sqrt()
+    };
+    let mut curved = Vec::new();
+    for index in 0..frames[0].len() {
+        let path: Vec<_> = frames.iter().map(|frame| frame[index]).collect();
+        let length: f32 = path.windows(2).map(|pair| distance(pair[0], pair[1])).sum();
+        if length > 0.4 {
+            curved.push((index, length - distance(path[0], *path.last().unwrap())));
+        }
+    }
+    curved.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let paths: Vec<_> = curved
+        .iter()
+        .take(3)
+        .map(|(index, _)| frames.iter().map(|frame| frame[*index]).collect::<Vec<_>>())
+        .collect();
+    let closeup = sbf_export::fluid::flow_line_mesh(
+        &paths,
+        app.trail_options.tube_radius_m,
+        app.trail_options.path_threshold_m,
+        paths.len(),
+    )
+    .map_err(|e| e.to_string())?;
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for point in closeup
+        .mesh
+        .triangles
+        .iter()
+        .flat_map(|triangle| triangle.iter())
+    {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(point[axis]);
+            hi[axis] = hi[axis].max(point[axis]);
+        }
+    }
+    let volume = app
+        .state
+        .timeline
+        .as_ref()
+        .unwrap()
+        .take()
+        .settings
+        .volume_size_m;
+    app.camera.pan = std::array::from_fn(|axis| (lo[axis] + hi[axis] - volume[axis]) * 0.5);
+    app.camera.distance = 1.7;
+    app.preview.show_ready(700, closeup.mesh);
+    renderer.set_preview_mesh(app.preview.generation(), app.preview.mesh());
+    app.status = format!(
+        "Flow lines close-up | 3 curved paths | {} triangles",
+        app.preview.mesh().unwrap().triangles.len()
+    );
+    screenshot_app_with_dots(
+        &mut renderer,
+        &mut app,
+        &dir.join("trail-flow-lines-closeup.png"),
+        "Export",
+        false,
+    )?;
     Ok(())
 }
 fn metric_option(
@@ -1641,6 +1736,11 @@ impl App {
         let trail = self.export_options.format.is_trail();
         if fluid_still || trail {
             if trail {
+                if self.trail_options.style == TrailStyle::SweptVolume {
+                    ui.small(
+                        "Swept volume uses movement from In; Threshold is movement in metres.",
+                    );
+                }
                 ui.horizontal(|ui| {
                     ui.label("Trail style:");
                     ui.selectable_value(
