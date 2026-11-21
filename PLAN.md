@@ -178,3 +178,8 @@ Entries from 2026-11-16 to 2026-11-17: `docs/plan-archive/2026-11.md`.
 - State: E7 merged and verified (see its task note); pushed to origin and the Mac; Mac release build next. Worker `ctx_f3916cbff001` settled; worktree `sbf-e6-fixes` kept for follow-ups from the user's trial.
 - Next steps: User tries fluid and trail exports on the Mac (Preview shape, Set In/Out, Quick Look, slicer). Remove the worktree and release the worker when no follow-up is expected.
 - Open questions: Dots leaving the volume (stop or bounce at walls and floor); file size at default fluid settings on cluttered takes (1.35 M triangles, 68 MB STL) may need decimation.
+
+### 2026-11-21 22:00 CET -- Claude Code (coordinator, user-driven session)
+- State: User is testing E6 and E7 on the Mac. On the user's instruction ("可以把用不到的工作樹都清掉刪掉") the coordinator released worker `ctx_f3916cbff001` and removed the worktrees `sbf-e3-transport` and `sbf-e6-fixes` with their branches; branches `e4-calibration-center`, `e3-fix-view-input`, `HsienYu/sbf-e3-transport` deleted with `git branch -d`. All five were merged into main first; both worktrees were clean (only an ignored E5 test stub folder). Only the main checkout remains. The user's take copy stays at `~/.local/share/spacebodyflow-oracle/` for future oracle checks (not in git).
+- Next steps: Wait for the user's trial feedback; new work in a new worktree from main.
+- Open questions: Dots leaving the volume (stop or bounce at walls and floor); fluid file size and decimation.
