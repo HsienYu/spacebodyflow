@@ -195,3 +195,49 @@ pub fn person_color(id: u32) -> [f32; 4] {
     };
     [r + 0.30, g + 0.30, b + 0.30, 1.0]
 }
+
+/// Where the taped area lands when it is put in the middle of the volume floor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AreaFit {
+    /// Room-to-volume offset (y always 0: the room floor stays the volume floor).
+    pub offset: [f32; 3],
+    /// Area width (x) and depth (z) in metres.
+    pub size: [f32; 2],
+    /// Whether the area fits inside the volume floor.
+    pub fits: bool,
+}
+impl AreaFit {
+    pub fn message(&self) -> String {
+        let size = format!("{:.2} x {:.2} m", self.size[0], self.size[1]);
+        if self.fits {
+            format!("Volume centred on the taped area ({size})")
+        } else {
+            format!(
+                "Volume centred on the taped area, but the area ({size}) is larger than the volume floor; enlarge the volume to cover it"
+            )
+        }
+    }
+}
+
+/// The offset that centres the floor marks' area in the volume (x and z), from the marks file.
+pub fn center_on_area(bytes: &[u8], volume_size_m: [f32; 3]) -> Result<AreaFit, String> {
+    if !volume_size_m.iter().all(|v| v.is_finite() && *v > 0.0) {
+        return Err("Invalid volume size".into());
+    }
+    let hull = floor_hull(bytes, [0.0; 3], 0.0)?;
+    let (mut lo, mut hi) = ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]);
+    for p in &hull {
+        for (k, v) in [p[0], p[2]].into_iter().enumerate() {
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
+    }
+    let size = [hi[0] - lo[0], hi[1] - lo[1]];
+    let offset = [
+        volume_size_m[0] / 2.0 - (lo[0] + hi[0]) / 2.0,
+        0.0,
+        volume_size_m[2] / 2.0 - (lo[1] + hi[1]) / 2.0,
+    ];
+    let fits = size[0] <= volume_size_m[0] + 1e-4 && size[1] <= volume_size_m[2] + 1e-4;
+    Ok(AreaFit { offset, size, fits })
+}

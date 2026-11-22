@@ -18,7 +18,7 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, MonoTracker, PreviewSender, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
+from core import NAMES, MonoTracker, PreviewSender, TrackingArea, area_outline, project_floor, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
 
 HERE=Path(__file__).resolve().parent
 
@@ -239,7 +239,9 @@ def world_landmarks(result):
     return people
 
 
-def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None,with_world=False):
+def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None,with_world=False,with_frame=False):
+    """`with_frame` also hands the frame and its raw (lens-distorted) landmarks to the caller,
+    which then draws the preview itself after tracking."""
     try:
         import mediapipe as mp
         from mediapipe.tasks import python
@@ -254,7 +256,8 @@ def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undi
                 stamp=max(last_ms+1,arrival//1_000_000); last_ms=stamp
                 found=detector.detect_for_video(image,stamp)
                 views=landmarks(found,size,undistort)
-                output.put((side,(arrival,(views,world_landmarks(found)) if with_world else views)))
+                if with_frame: output.put((side,(arrival,(views,world_landmarks(found),frame,landmarks(found,size)))))
+                else: output.put((side,(arrival,(views,world_landmarks(found)) if with_world else views)))
                 if preview is not None: preview.maybe_send(0 if side=='a' else 1,frame,landmarks(found,size))
     except Exception as exc:
         errors.put((side,str(exc))); stop.set()
@@ -291,22 +294,32 @@ def run_mono(args, all_devices):
             phost,pport=args.preview_target.rsplit(':',1)
             preview=PreviewSender((phost,int(pport)))
         num_poses=3 if args.people=='single' else args.max_people+2
-        thread=threading.Thread(target=worker,args=('a',cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),preview,True),daemon=True)
+        thread=threading.Thread(target=worker,args=('a',cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),None,True),
+                                kwargs=dict(with_frame=preview is not None),daemon=True)
         thread.start()
+        area=TrackingArea.from_marks(marks,args.area_margin)
         tracker=MonoTracker(np.asarray(cal['intrinsics']),(np.asarray(cal['rotation']),np.asarray(cal['translation'])),
-                            TrackingArea.from_marks(marks,args.area_margin),args.people,args.max_people)
+                            area,args.people,args.max_people)
+        lens=(cal['intrinsics'],cal['rotation'],cal['translation'],cal['distortion'] or None)
+        # The taped area as this calibration sees it, drawn on the raw camera frame.
+        outline=project_floor(area_outline(TrackingArea.from_marks(marks)),*lens)
         count=0; frames=0; misses=0; latencies=[]; people=0; outside=0
         last_report=time.monotonic(); last_seen=time.monotonic()
         try:
             while True:
                 if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
                 if stop.is_set(): break
-                try: _,(arrival,(views,worlds))=q.get(timeout=.1)
+                try: _,(arrival,payload_in)=q.get(timeout=.1)
                 except queue.Empty:
                     if time.monotonic()-last_seen>5: raise RuntimeError('camera stalled for 5 s; run --list-cameras and check connection')
                     continue
                 last_seen=time.monotonic(); count+=1
+                views,worlds=payload_in[:2]
                 result=tracker.process(views,worlds,arrival)
+                if preview is not None and len(payload_in)==4:
+                    status=result['views']
+                    feet=[(project_floor(v['floor'],*lens)[0],v['status'] in ('tracked','ignored')) for v in status if v['floor'] is not None]
+                    preview.maybe_send(0,payload_in[2],payload_in[3],styles=[v['status'] for v in status],outline_px=outline,feet=feet)
                 selected=result['people']
                 payload=selected[0]['joints'] if selected and args.stream_version==0 else ([] if args.stream_version==0 else selected)
                 msg=sender.send(arrival,payload,mode=args.people,detected=result['detected'],outside=result['outside'],stream_version=args.stream_version,source='mediapipe-mono')

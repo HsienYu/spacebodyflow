@@ -377,7 +377,13 @@ impl PoseTracker {
         if people.len() > 1 && s.placement == PlacementMode::Locked {
             return Err("Locked placement requires exactly one person".into());
         }
-        if self.source != p.source {
+        // A sender that restarts (sensing Stop then Start) counts frames from 0 again while
+        // its monotonic capture clock keeps going: that is a new stream, not a stale packet.
+        let restarted = self
+            .previous_frame
+            .zip(self.previous_capture_ns)
+            .is_some_and(|(f, t)| p.frame < f && p.t_capture_ns > t);
+        if self.source != p.source || restarted {
             self.previous.clear();
             self.previous_capture_ns = None;
             self.previous_frame = None;

@@ -156,7 +156,7 @@ def test_run_mono_end_to_end_with_a_fake_camera(tmp_path, monkeypatch):
         def read(self): return time.monotonic_ns(), np.zeros((720, 1280, 3), np.uint8)
         def close(self): pass
 
-    def fake_worker(side, capture, first, size, output, errors, stop, model, num_poses, undistort=None, preview=None, with_world=False):
+    def fake_worker(side, capture, first, size, output, errors, stop, model, num_poses, undistort=None, preview=None, with_world=False, with_frame=False):
         assert with_world and side == 'a'
         for t, views, worlds in frames([((1., 1.), (1.2, 1.2))], 6):
             output.put((side, (t + 1, (views, worlds))))
