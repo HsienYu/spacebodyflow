@@ -136,6 +136,24 @@ impl MarksTable {
         fs::write(&pending, format!("{text}\n")).map_err(|e| e.to_string())?;
         fs::rename(pending, path).map_err(|e| e.to_string())
     }
+    /// Eight floor marks on the volume's footprint: corners 0 to 3 (mark 0 at the volume
+    /// origin), then the edge midpoints 4 to 7, in the order of the example marks file.
+    pub fn from_volume(size: [f32; 3]) -> Result<Self, String> {
+        let (x, z) = (size[0], size[2]);
+        if !(x.is_finite() && z.is_finite()) || x <= 0.0 || z <= 0.0 || x > 1000.0 || z > 1000.0 {
+            return Err(format!("Volume floor {x} x {z} m cannot give marks"));
+        }
+        Self::new(vec![
+            [0.0, 0.0, 0.0],
+            [x, 0.0, 0.0],
+            [x, 0.0, z],
+            [0.0, 0.0, z],
+            [x / 2.0, 0.0, 0.0],
+            [x, 0.0, z / 2.0],
+            [x / 2.0, 0.0, z],
+            [0.0, 0.0, z / 2.0],
+        ])
+    }
     pub fn marks(&self) -> &[[f32; 3]] {
         &self.marks
     }

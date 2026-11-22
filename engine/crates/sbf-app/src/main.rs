@@ -2131,6 +2131,7 @@ impl App {
     }
     fn calibration_screen(&mut self, ui: &mut egui::Ui) {
         let mut close = false;
+        let volume = self.state.engine.settings().volume_size_m;
         let screen = self.calibration.as_mut().unwrap();
         ui.horizontal(|ui| {
             ui.heading("Camera calibration");
@@ -2150,6 +2151,26 @@ impl App {
             if ui.button("Add mark").clicked() {
                 screen.clicks.marks.add([0.0, 0.0, 0.0]);
                 screen.reset_clicks();
+            }
+            if ui
+                .button(format!(
+                    "Marks from volume ({:.2} x {:.2} m)",
+                    volume[0], volume[2]
+                ))
+                .on_hover_text("Replace the table with the 4 floor corners and 4 edge midpoints of the volume. Tape the floor at these positions.")
+                .clicked()
+            {
+                match MarksTable::from_volume(volume) {
+                    Ok(marks) => {
+                        screen.clicks.marks = marks;
+                        screen.reset_clicks();
+                        screen.status = format!(
+                            "Marks set from the volume floor {:.2} x {:.2} m; press Save marks to keep them",
+                            volume[0], volume[2]
+                        );
+                    }
+                    Err(e) => screen.status = e,
+                }
             }
             if ui
                 .add_enabled(

@@ -110,3 +110,32 @@ fn invalid_marks_block_calibrate_with_the_reason() {
     assert!(s.next_step(true).contains("duplicate marks"));
     assert!(!s.can_calibrate(true));
 }
+
+/// 2026-11-22 user: "possible to preset the marker x y z by the volume of the space?"
+#[test]
+fn marks_preset_from_volume_floor_corners_then_midpoints() {
+    let m = MarksTable::from_volume([3.0, 2.5, 4.0]).unwrap();
+    assert_eq!(
+        m.marks(),
+        &[
+            [0.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [3.0, 0.0, 4.0],
+            [0.0, 0.0, 4.0],
+            [1.5, 0.0, 0.0],
+            [3.0, 0.0, 2.0],
+            [1.5, 0.0, 4.0],
+            [0.0, 0.0, 2.0],
+        ]
+    );
+    assert!(m.validate().is_ok());
+    for bad in [
+        [0.0, 2.0, 3.0],
+        [3.0, 2.0, -1.0],
+        [f32::NAN, 2.0, 3.0],
+        [3.0, 2.0, f32::INFINITY],
+        [2000.0, 2.0, 3.0],
+    ] {
+        assert!(MarksTable::from_volume(bad).is_err(), "{bad:?} accepted");
+    }
+}
