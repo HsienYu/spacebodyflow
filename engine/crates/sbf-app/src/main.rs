@@ -6,7 +6,7 @@ use sbf_app::{
     ViewGesture,
     calibration::{
         CalibrationResult, Click, ClickSession, Frame, MarksTable, PreviewPhase, PreviewSession,
-        apply_preview_zoom, parse_results,
+        apply_preview_zoom, calibration_verdict, latest_clicks_file, parse_results, restore_clicks,
     },
     center::{CenterPhase, CenterSampler},
     dancer_position_label, draw_view_controls,
@@ -168,6 +168,8 @@ struct CalibrationUi {
     solve_thread: Option<std::thread::JoinHandle<()>>,
     solve_group: Option<i32>,
     status: String,
+    /// Image sizes the restored clicks were made at, checked against the first live frames.
+    restored_sizes: Option<[[u32; 2]; 2]>,
 }
 impl CalibrationUi {
     fn new(
@@ -182,7 +184,9 @@ impl CalibrationUi {
         }
         let marks = MarksTable::load(&marks_path)?;
         let preview = PreviewSession::start_with_logs(root.clone(), log_dir, &ids[0], &ids[1])?;
-        Ok(Self::with_data(root, ids, names, marks, Some(preview)))
+        let mut ui = Self::with_data(root, ids, names, marks, Some(preview));
+        ui.restore_last_clicks();
+        Ok(ui)
     }
     fn with_data(
         root: PathBuf,
@@ -207,6 +211,30 @@ impl CalibrationUi {
             solve_thread: None,
             solve_group: None,
             status: String::new(),
+            restored_sizes: None,
+        }
+    }
+    /// Bring back the clicks of the last Calibrate for these cameras, to adjust them.
+    fn restore_last_clicks(&mut self) {
+        let Some(path) = latest_clicks_file(&self.root.join("sensing/runs")) else {
+            return;
+        };
+        let restored = fs::read_to_string(&path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| {
+                restore_clicks(
+                    &self.clicks.marks,
+                    &text,
+                    [self.ids[0].as_str(), self.ids[1].as_str()],
+                )
+            });
+        match restored {
+            Ok((clicks, sizes)) => {
+                self.clicks = clicks;
+                self.restored_sizes = Some(sizes);
+                self.status = "Loaded the points from your last calibration: drag a point to adjust it, or Redo to start over".into();
+            }
+            Err(e) => self.status = format!("Last points not loaded: {e}"),
         }
     }
     fn poll(&mut self, ctx: &egui::Context) {
@@ -224,6 +252,16 @@ impl CalibrationUi {
         for side in 0..2 {
             if let Some(frame) = self.frames[side].take() {
                 self.sizes[side] = [frame.width, frame.height];
+                if let Some(sizes) = self.restored_sizes {
+                    if sizes[side] != [frame.width, frame.height] {
+                        self.restored_sizes = None;
+                        self.clicks = ClickSession::new(self.clicks.marks.clone());
+                        self.status = format!(
+                            "Last points were made at {}x{}, the camera now gives {}x{}: click the marks again",
+                            sizes[side][0], sizes[side][1], frame.width, frame.height
+                        );
+                    }
+                }
                 let image = egui::ColorImage::from_rgba_unmultiplied(
                     [frame.width as usize, frame.height as usize],
                     &frame.rgba,
@@ -1741,6 +1779,7 @@ impl App {
             ui.colored_label(color, if self.input_mode == InputMode::Cameras { format!("{:?}", phase) } else if self.input_mode == InputMode::External { "External".into() } else { "Synthetic".into() });
             if self.input_mode == InputMode::Cameras {
                 if let Some(fps) = self.supervisor.as_ref().and_then(|s| s.pair_fps()) { ui.label(format!("pair {fps:.1} fps")); }
+                if let Some(w) = self.supervisor.as_ref().filter(|s| s.phase() == SourcePhase::Live).and_then(|s| s.warning()) { ui.colored_label(egui::Color32::from_rgb(255, 110, 100), w); }
             }
             if self.input_mode == InputMode::External { ui.label(format!("{} ({})", self.source, input_space_label(self.space))); }
             ui.label(format!("{:.1} packets/s  age {}  rejected {}", self.packet_rate, packet_age_label(self.last_packet_at.map(|t| now.duration_since(t))), self.rejected));
@@ -2211,8 +2250,19 @@ impl App {
         }
         let next = if screen.solve_rx.is_some() {
             "Calibrating… keep the cameras still.".to_string()
-        } else if screen.result.is_some() {
-            "Calibration saved for both cameras. Check the RMS below (green is good), press Accept, then Start the cameras to test.".to_string()
+        } else if let Some(results) = &screen.result {
+            let (ok, verdict) = calibration_verdict(results);
+            if ok {
+                format!(
+                    "{verdict} Saved for both cameras: press Accept, then Start the cameras to test."
+                )
+            } else {
+                ui.colored_label(
+                    egui::Color32::from_rgb(255, 110, 100),
+                    egui::RichText::new(format!("FAILED: {verdict}")).strong(),
+                );
+                "Fix the points or the marks table, then press Calibrate again.".to_string()
+            }
         } else {
             screen.clicks.next_step(
                 screen

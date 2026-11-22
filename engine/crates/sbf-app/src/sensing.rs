@@ -75,6 +75,7 @@ pub struct SensingSupervisor {
     started_at: Option<Instant>,
     calibration: bool,
     pair_fps: Option<f32>,
+    warning: Option<String>,
     cleanup: Vec<std::thread::JoinHandle<()>>,
 }
 impl SensingSupervisor {
@@ -99,6 +100,7 @@ impl SensingSupervisor {
             started_at: None,
             calibration: false,
             pair_fps: None,
+            warning: None,
             cleanup: Vec::new(),
         })
     }
@@ -120,6 +122,10 @@ impl SensingSupervisor {
     }
     pub fn pair_fps(&self) -> Option<f32> {
         self.pair_fps
+    }
+    /// Why nobody is tracked right now, from the sensing log (see `tracking_warning`).
+    pub fn warning(&self) -> Option<&str> {
+        self.warning.as_deref()
     }
     pub fn log_path(&self) -> Option<&Path> {
         self.log_path.as_deref()
@@ -304,6 +310,11 @@ impl SensingSupervisor {
         };
         let status = child.try_wait();
         let tail = self.log_tail();
+        self.warning = if self.calibration {
+            None
+        } else {
+            tracking_warning(&tail)
+        };
         for token in tail.split_whitespace().rev() {
             if let Some(v) = token.strip_prefix("pair_rate=") {
                 if let Ok(fps) = v.parse::<f32>() {
@@ -413,4 +424,33 @@ impl Drop for SensingSupervisor {
             let _ = handle.join();
         }
     }
+}
+/// Why nobody is tracked, from the newest sensing log line, or None when tracking looks fine.
+pub fn tracking_warning(tail: &str) -> Option<String> {
+    let line = tail.lines().rev().find(|l| l.contains("fps_a="))?;
+    let field = |key: &str| -> Option<f32> {
+        line.split_whitespace()
+            .find_map(|t| t.strip_prefix(key)?.strip_prefix('='))
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+    };
+    let people = field("people")?;
+    if people > 0.0 {
+        return None;
+    }
+    let refused = field("refused_pairs").unwrap_or(0.0);
+    let outside = field("outside").unwrap_or(0.0);
+    if refused >= 3.0 {
+        return Some(format!(
+            "Nobody tracked: both cameras see people, but every A/B pairing is refused \
+             ({refused:.0} in the last second). The calibration does not match the cameras: \
+             recalibrate until both RMS are at most 5 px."
+        ));
+    }
+    if outside > 0.0 {
+        return Some(
+            "Nobody tracked: people are seen outside the taped area. Step inside the marks.".into(),
+        );
+    }
+    None
 }
