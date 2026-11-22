@@ -3,6 +3,7 @@ import json
 import math
 import socket
 import struct
+import sys
 import time
 from collections import deque
 from pathlib import Path
@@ -618,8 +619,16 @@ def validate_message(msg):
     return True
 
 
+def udp_sender():
+    """A UDP socket that can send datagrams up to 64 KB. macOS refuses datagrams larger than
+    its send buffer (net.inet.udp.maxdgram, 9216 bytes by default) with "Message too long"."""
+    sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+    sock.setsockopt(socket.SOL_SOCKET,socket.SO_SNDBUF,65536)
+    return sock
+
+
 class PoseSender:
-    def __init__(self,target): self.target=target; self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); self.frame=0
+    def __init__(self,target): self.target=target; self.socket=udp_sender(); self.frame=0
     def send(self,capture_ns,joints,*,mode='single',detected=0,outside=0,stream_version=0,source='mediapipe-stereo'):
         msg=dict(v=stream_version,source=source,frame=self.frame,t_capture_ns=int(capture_ns),t_send_ns=time.monotonic_ns(),space='room')
         if stream_version == 0: msg['joints'] = joints
@@ -670,8 +679,8 @@ class PreviewSender:
     """Sends at most one preview per camera every `interval_s`; never blocks tracking."""
     def __init__(self, target, interval_s=.1, clock=time.monotonic):
         self.target=target; self.interval_s=interval_s; self.clock=clock
-        self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); self.socket.setblocking(False)
-        self.last=[None,None]; self.frames=[0,0]
+        self.socket=udp_sender(); self.socket.setblocking(False)
+        self.last=[None,None]; self.frames=[0,0]; self.errors=0
     def maybe_send(self, side, frame_rgb, poses_px):
         now=self.clock()
         if self.last[side] is not None and now-self.last[side]<self.interval_s: return False
@@ -679,7 +688,10 @@ class PreviewSender:
         packet=encode_preview(frame_rgb,poses_px,side,self.frames[side])
         if packet is None: return False
         try: self.socket.sendto(packet,self.target)
-        except OSError: return False
+        except OSError as exc:
+            self.errors+=1
+            if self.errors==1: print(f'WARNING: camera preview send failed ({len(packet)} bytes): {exc}',file=sys.stderr,flush=True)
+            return False
         return True
     def close(self): self.socket.close()
 
