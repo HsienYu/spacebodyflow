@@ -91,9 +91,9 @@ shasum -a 256 "$stage/sensing/pose_landmarker_full.task" | grep -q 4eaa5eb7a9836
 echo "== oldest macOS that can run every binary"
 # The build Mac's own version leaks into binaries built without a target (the helper once
 # needed macOS 27.2 and aborted on an older Mac); the floor is the newest minimum found.
+# (otool reads universal files too; files that are not Mach-O print no minos line.)
 floor="$(find "$stage" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 \
-  | xargs -0 file | grep 'Mach-O' | cut -d: -f1 \
-  | while read -r f; do otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}'; done \
+  | while IFS= read -r -d '' f; do otool -l "$f" 2>/dev/null | awk '/minos/{print $2}'; done \
   | sort -t. -k1,1n -k2,2n | tail -1)"
 if [[ "$(printf '%s\n%s\n' "$floor" "$max_floor" | sort -t. -k1,1n -k2,2n | tail -1)" != "$max_floor" ]]; then
   echo "A packaged binary needs macOS $floor, newer than the allowed $max_floor" >&2; exit 1
