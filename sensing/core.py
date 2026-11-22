@@ -1,6 +1,7 @@
 """Camera-independent calibration, pairing, fusion, and pose streams."""
 import json
 import math
+import os
 import socket
 import struct
 import sys
@@ -720,6 +721,17 @@ class PreviewSender:
             return False
         return True
     def close(self): self.socket.close()
+
+
+class ParentWatch:
+    """Notices the app that started sensing going away. Sensing runs in its own process group,
+    so a Cmd-Q, a closed Terminal or a crash of the app does not stop it; left running it would
+    keep sending old previews and poses next to a new sensing process."""
+    def __init__(self, getppid=None):
+        self.getppid=getppid or (lambda: os.getppid())
+        self.parent=self.getppid()
+    def gone(self):
+        return self.parent!=1 and self.getppid()!=self.parent
 
 
 class StallWatch:

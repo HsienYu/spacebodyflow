@@ -12,7 +12,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const EDGES: &[(&str, &str)] = &[
     ("pelvis", "neck"),
@@ -499,6 +499,8 @@ pub struct UdpPoseReceiver {
     thread: Option<JoinHandle<()>>,
     rejected: [Arc<AtomicU64>; 7],
     addr: SocketAddr,
+    /// When each source address last sent a valid packet.
+    senders: Arc<Mutex<HashMap<SocketAddr, Instant>>>,
 }
 impl UdpPoseReceiver {
     pub fn bind(addr: &str) -> Result<Self, String> {
@@ -510,13 +512,26 @@ impl UdpPoseReceiver {
         let latest = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let rejected = std::array::from_fn::<_, 7, _>(|_| Arc::new(AtomicU64::new(0)));
-        let (l, z, r) = (latest.clone(), stop.clone(), rejected.clone());
+        let senders = Arc::new(Mutex::new(HashMap::new()));
+        let (l, z, r, seen) = (
+            latest.clone(),
+            stop.clone(),
+            rejected.clone(),
+            senders.clone(),
+        );
         let thread = thread::spawn(move || {
             let mut data = [0u8; 65536];
             while !z.load(Ordering::Relaxed) {
                 match socket.recv_from(&mut data) {
-                    Ok((n, _)) => match parse_packet(&data[..n]) {
+                    Ok((n, from)) => match parse_packet(&data[..n]) {
                         Ok(p) => {
+                            if let Ok(mut map) = seen.lock() {
+                                let now = Instant::now();
+                                map.retain(|_, t: &mut Instant| {
+                                    now.duration_since(*t) < Duration::from_secs(60)
+                                });
+                                map.insert(from, now);
+                            }
                             if let Ok(mut slot) = l.lock() {
                                 *slot = Some(p);
                             }
@@ -548,6 +563,7 @@ impl UdpPoseReceiver {
             thread: Some(thread),
             rejected,
             addr,
+            senders,
         })
     }
     pub fn local_addr(&self) -> SocketAddr {
@@ -555,6 +571,14 @@ impl UdpPoseReceiver {
     }
     pub fn take_latest(&self) -> Option<Packet> {
         self.latest.try_lock().ok()?.take()
+    }
+    /// How many source addresses sent a valid packet within `within`: more than one means
+    /// more than one sensing process is running (for example one left over after a crash).
+    pub fn active_senders(&self, within: Duration) -> usize {
+        self.senders
+            .lock()
+            .map(|m| m.values().filter(|t| t.elapsed() <= within).count())
+            .unwrap_or(0)
     }
     pub fn rejection_counts(&self) -> [u64; 7] {
         self.rejected.each_ref().map(|x| x.load(Ordering::Relaxed))

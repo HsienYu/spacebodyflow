@@ -131,3 +131,43 @@ def test_a_model_that_never_loads_stops_one_camera_tracking(tmp_path, monkeypatc
     with pytest.raises(RuntimeError, match='pose model did not load'):
         main.run(args)
     rx.close()
+
+
+def test_parent_watch_notices_the_app_going_away():
+    from core import ParentWatch
+    ppid = [500]
+    watch = ParentWatch(getppid=lambda: ppid[0])
+    assert not watch.gone()
+    ppid[0] = 1                                  # the app died; launchd adopted sensing
+    assert watch.gone()
+    # Started directly by launchd (or init): nothing to watch.
+    assert not ParentWatch(getppid=lambda: 1).gone()
+
+
+def test_one_camera_tracking_stops_when_the_app_quits(tmp_path, monkeypatch):
+    """Sensing runs in its own process group, so a Cmd-Q, a closed Terminal or a crash of the
+    app does not stop it; it must notice and exit, or it keeps sending old previews and poses."""
+    import core
+    calls = [0]
+    real = core.os.getppid()
+
+    def fake_getppid():
+        calls[0] += 1
+        return real if calls[0] < 15 else 1
+
+    monkeypatch.setattr(core.os, 'getppid', fake_getppid)
+
+    def busy_worker(side, capture, first, size, output, errors, stop, model, num_poses, undistort=None,
+                    preview=None, with_world=False, with_frame=False, ready=None):
+        ready.set()
+        deadline = time.monotonic() + 5
+        for t, views, worlds in frames([((1., 1.), (1.2, 1.2))], 400):
+            if stop.is_set() or time.monotonic() > deadline: break
+            output.put((side, (t + 1, (views, worlds))))
+            time.sleep(.01)
+
+    args, rx = setup_one_camera(tmp_path, monkeypatch, busy_worker)
+    started = time.monotonic()
+    main.run(args)
+    assert time.monotonic() - started < 3
+    rx.close()

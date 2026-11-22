@@ -18,7 +18,7 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, MonoTracker, PreviewSender, StallWatch, TrackingArea, area_outline, project_floor, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
+from core import NAMES, MonoTracker, ParentWatch, PreviewSender, StallWatch, TrackingArea, area_outline, project_floor, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
 
 HERE=Path(__file__).resolve().parent
 # A running camera may pause this long; loading the pose model may take up to STARTUP_S.
@@ -310,11 +310,13 @@ def run_mono(args, all_devices):
         # The taped area as this calibration sees it, drawn on the raw camera frame.
         outline=project_floor(area_outline(TrackingArea.from_marks(marks)),*lens)
         count=0; frames=0; misses=0; latencies=[]; people=0; outside=0
-        last_report=time.monotonic(); watch=StallWatch(STALL_S,STARTUP_S)
+        last_report=time.monotonic(); watch=StallWatch(STALL_S,STARTUP_S); parent=ParentWatch()
         try:
             while True:
                 if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
                 if stop.is_set(): break
+                if parent.gone():
+                    logging.warning('The app that started sensing has exited; stopping'); break
                 try: _,(arrival,payload_in)=q.get(timeout=.1)
                 except queue.Empty:
                     watch.check(loaded.is_set())
@@ -419,11 +421,13 @@ def run(args):
         if args.tolerance_px is not None:
             print(f'Calibration tolerance: {args.tolerance_px:g} px (quick test; accuracy reduced above 5 px)',flush=True)
         pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; epipolar_errors=[]; refused_pairs=0
-        last_report=time.monotonic(); watch=StallWatch(STALL_S,STARTUP_S)
+        last_report=time.monotonic(); watch=StallWatch(STALL_S,STARTUP_S); parent=ParentWatch()
         try:
             while True:
                 if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
                 if stop.is_set(): break
+                if parent.gone():
+                    logging.warning('The app that started sensing has exited; stopping'); break
                 try: side,item=q.get(timeout=.1)
                 except queue.Empty:
                     watch.check(all(e.is_set() for e in loaded))
