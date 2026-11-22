@@ -725,10 +725,21 @@ impl TrailMarkers {
     pub fn clear(&mut self) {
         *self = Self::default();
     }
+    /// The range an export will use, for the UI.
+    pub fn describe(&self, max: usize) -> String {
+        let sec = |step: usize| step.min(max) as f64 / 60.0;
+        match (self.in_step, self.out_step) {
+            (None, None) => format!("Whole take 0.00 to {:.2} s", sec(max)),
+            (Some(a), None) => format!("In {:.2} s to end {:.2} s", sec(a), sec(max)),
+            (None, Some(b)) => format!("Start 0.00 s to Out {:.2} s", sec(b)),
+            (Some(a), Some(b)) => format!("In {:.2} s to Out {:.2} s", sec(a), sec(b)),
+        }
+    }
     pub fn range(&self, max: usize) -> Result<TrailRange, String> {
         TrailRange::new(
-            self.in_step.ok_or("Set In first")?.min(max),
-            self.out_step.ok_or("Set Out first")?.min(max),
+            // A missing marker means that end of the take.
+            self.in_step.unwrap_or(0).min(max),
+            self.out_step.unwrap_or(max).min(max),
             max,
         )
     }
