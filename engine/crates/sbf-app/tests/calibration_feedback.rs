@@ -2,8 +2,7 @@
 //! "可以有校正失敗的顯示" (show calibration failure) and
 //! "存好的 marker 不會讀取 讓我下次可以微調" (reload the saved clicks to fine-tune them).
 use sbf_app::calibration::{
-    CalibrationResult, Click, ClickSession, MarksTable, calibration_verdict, latest_clicks_file,
-    restore_clicks,
+    CalibrationResult, Click, MarksTable, calibration_verdict, latest_clicks_file, restore_clicks,
 };
 use sbf_app::sensing::tracking_warning;
 
@@ -22,7 +21,7 @@ fn result(name: &str, rms: f32) -> CalibrationResult {
 
 #[test]
 fn verdict_fails_above_5_px_and_names_the_camera() {
-    let (ok, msg) = calibration_verdict(&[result("Cam A", 13.3), result("Cam B", 28.8)]);
+    let (ok, msg) = calibration_verdict(&[result("Cam A", 13.3), result("Cam B", 28.8)], 5.0);
     assert!(!ok);
     assert!(
         msg.contains("failed") && msg.contains("A") && msg.contains("13.3"),
@@ -30,15 +29,15 @@ fn verdict_fails_above_5_px_and_names_the_camera() {
     );
     assert!(msg.contains("B") && msg.contains("28.8"), "{msg}");
     assert!(msg.contains("lens"), "{msg}");
-    let (ok, msg) = calibration_verdict(&[result("Cam A", 4.0), result("Cam B", 2.0)]);
+    let (ok, msg) = calibration_verdict(&[result("Cam A", 4.0), result("Cam B", 2.0)], 5.0);
     assert!(ok, "{msg}");
     assert!(msg.contains("usable"), "{msg}");
-    let (ok, msg) = calibration_verdict(&[result("Cam A", 1.0), result("Cam B", 2.0)]);
+    let (ok, msg) = calibration_verdict(&[result("Cam A", 1.0), result("Cam B", 2.0)], 5.0);
     assert!(ok && msg.contains("good"), "{msg}");
     // NaN is never a pass.
     let mut nan = result("Cam A", 1.0);
     nan.rms_px = f32::NAN;
-    assert!(!calibration_verdict(&[nan, result("Cam B", 1.0)]).0);
+    assert!(!calibration_verdict(&[nan, result("Cam B", 1.0)], 5.0).0);
 }
 
 #[test]

@@ -687,7 +687,12 @@ impl ClickSession {
 }
 /// Pass or fail for a solved calibration, with what to do next. At most 5 px per camera is
 /// usable, under 3 px is good; above that the stereo matcher refuses most pairings.
-pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
+pub fn calibration_verdict(results: &[CalibrationResult], tolerance_px: f32) -> (bool, String) {
+    let tolerance = if tolerance_px.is_finite() {
+        tolerance_px.max(1.0)
+    } else {
+        5.0
+    };
     let side = |i: usize| if i == 0 { "A" } else { "B" };
     let list = results
         .iter()
@@ -702,10 +707,6 @@ pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let failed: Vec<&CalibrationResult> = results
-        .iter()
-        .filter(|r| !(r.rms_px.is_finite() && r.rms_px <= 5.0))
-        .collect();
     if results.len() != 2 {
         return (
             false,
@@ -715,6 +716,10 @@ pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
             ),
         );
     }
+    let failed: Vec<&CalibrationResult> = results
+        .iter()
+        .filter(|r| !(r.rms_px.is_finite() && r.rms_px <= tolerance))
+        .collect();
     if !failed.is_empty() {
         let worst = failed
             .iter()
@@ -724,16 +729,24 @@ pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
         return (
             false,
             format!(
-                "Calibration failed: {list}. Each camera must be at most 5 px (under 3 px is good); \
+                "Calibration failed: {list}. Each camera must be at most {tolerance:.0} px (under 3 px is good); \
                  with this calibration tracking refuses people. Likely causes: wide-angle lens \
                  distortion (do the lens step), the marks table not matching the tape, or a \
                  misclicked or swapped mark (largest error at mark {worst}). Adjust the points or \
-                 the table and press Calibrate again."
+                 the table and press Calibrate again, or raise the tolerance for a quick test."
             ),
         );
     }
     if results.iter().all(|r| r.rms_px < 3.0) {
         (true, format!("Calibration good: {list}."))
+    } else if results.iter().any(|r| r.rms_px > 5.0) {
+        (
+            true,
+            format!(
+                "Calibration passes the test tolerance {tolerance:.0} px: {list}. Accuracy is reduced \
+                 (positions can be off by tens of centimetres); for real use get each camera to at most 5 px."
+            ),
+        )
     } else {
         (
             true,
@@ -916,4 +929,52 @@ pub fn load_lens_info(path: &Path) -> Result<Option<LensInfo>, String> {
     serde_json::from_str::<LensInfo>(&text)
         .map(Some)
         .map_err(|e| format!("Lens file {} is unreadable: {e}", path.display()))
+}
+/// Scale and offset (view pixels) that show a `source` image in a `view` at `zoom`. Without a
+/// focus the image is centred; with one, the focus point is kept as central as the image edges
+/// allow, so a selected point near the border stays visible when zoomed in.
+pub fn preview_transform(
+    view: [f32; 2],
+    source: [u32; 2],
+    zoom: f32,
+    focus: Option<[f32; 2]>,
+) -> (f32, [f32; 2]) {
+    let src = [source[0].max(1) as f32, source[1].max(1) as f32];
+    let fit = (view[0] / src[0]).min(view[1] / src[1]);
+    let scale = fit * zoom.clamp(1.0, 16.0);
+    let mut offset = [0.0; 2];
+    for k in 0..2 {
+        let size = src[k] * scale;
+        offset[k] = if size <= view[k] {
+            (view[k] - size) / 2.0
+        } else {
+            let wanted = match focus {
+                Some(f) => view[k] / 2.0 - f[k] * scale,
+                None => (view[k] - size) / 2.0,
+            };
+            wanted.clamp(view[k] - size, 0.0)
+        };
+    }
+    (scale, offset)
+}
+/// Move a clicked point by one pixel (ten with `coarse`), kept inside the image.
+pub fn nudge(p: [f32; 2], dir: [i32; 2], coarse: bool, source: [u32; 2]) -> [f32; 2] {
+    let step = if coarse { 10.0 } else { 1.0 };
+    [
+        (p[0] + dir[0] as f32 * step).clamp(0.0, source[0] as f32),
+        (p[1] + dir[1] as f32 * step).clamp(0.0, source[1] as f32),
+    ]
+}
+/// The clicked point nearest to `at` (both in view pixels) within `reach`.
+pub fn pick_point(points: &[Option<[f32; 2]>], at: [f32; 2], reach: f32) -> Option<usize> {
+    points
+        .iter()
+        .enumerate()
+        .filter_map(|(i, p)| {
+            let p = (*p)?;
+            let d = ((p[0] - at[0]).powi(2) + (p[1] - at[1]).powi(2)).sqrt();
+            (d <= reach).then_some((i, d))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }

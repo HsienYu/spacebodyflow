@@ -300,8 +300,11 @@ def run(args):
                                   (np.asarray(cals[1]['rotation']),np.asarray(cals[1]['translation'])),
                                   TrackingArea.from_marks(marks,args.area_margin),args.people,args.max_people,
                                   calibration_rms_px=(cals[0]['rms_px'],cals[1]['rms_px']),
-                                  match_threshold_px=args.match_threshold_px)
+                                  match_threshold_px=args.match_threshold_px,
+                                  tolerance_px=args.tolerance_px)
         print(f'Matching threshold: {tracker.match_threshold_px:.1f} px',flush=True)
+        if args.tolerance_px is not None:
+            print(f'Calibration tolerance: {args.tolerance_px:g} px (quick test; accuracy reduced above 5 px)',flush=True)
         pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; epipolar_errors=[]; refused_pairs=0
         last_report=time.monotonic(); last_seen=time.monotonic()
         try:
@@ -368,6 +371,12 @@ def main():
     parser.add_argument('--area-margin',type=area_margin,default=0.)
     parser.add_argument('--stream-version',type=int,choices=(0,1),default=1)
     parser.add_argument('--match-threshold-px',type=match_threshold)
+    def tolerance(value):
+        try: t=float(value)
+        except ValueError as exc: raise argparse.ArgumentTypeError('calibration tolerance must be from 1 to 100 px') from exc
+        if not np.isfinite(t) or not 1<=t<=100: raise argparse.ArgumentTypeError('calibration tolerance must be from 1 to 100 px')
+        return t
+    parser.add_argument('--tolerance-px',type=tolerance,help='accept calibration error up to this many px for quick tests (default 5)')
     def pattern(value):
         try: cols,rows=(int(v) for v in value.lower().split('x'))
         except ValueError as exc: raise argparse.ArgumentTypeError('pattern is inner corners like 9x6') from exc

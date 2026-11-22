@@ -9,13 +9,15 @@ pub enum TrackingMode {
     Multi,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TrackingSettings {
     pub mode: TrackingMode,
     pub max_people: u8,
     pub synthetic_count: u8,
     pub show_area: bool,
+    /// Accepted calibration error in px; 5 is normal, higher only for quick tests.
+    pub tolerance_px: f32,
 }
 impl Default for TrackingSettings {
     fn default() -> Self {
@@ -24,6 +26,7 @@ impl Default for TrackingSettings {
             max_people: 4,
             synthetic_count: 1,
             show_area: true,
+            tolerance_px: 5.0,
         }
     }
 }
@@ -34,6 +37,9 @@ impl TrackingSettings {
         }
         if !(1..=4).contains(&self.synthetic_count) {
             return Err("Synthetic dancers must be 1 to 4".into());
+        }
+        if !(self.tolerance_px.is_finite() && (1.0..=100.0).contains(&self.tolerance_px)) {
+            return Err("Calibration tolerance must be 1 to 100 px".into());
         }
         Ok(())
     }
@@ -48,10 +54,26 @@ impl TrackingSettings {
             .into(),
             "--max-people".into(),
             self.max_people.to_string(),
-        ])
+        ]
+        .into_iter()
+        .chain(
+            (self.tolerance_px > 5.0)
+                .then(|| {
+                    [
+                        "--tolerance-px".to_string(),
+                        format!("{}", self.tolerance_px),
+                    ]
+                })
+                .into_iter()
+                .flatten(),
+        )
+        .collect())
     }
     pub fn needs_restart(&self, old: &Self, running: bool) -> bool {
-        running && (self.mode != old.mode || self.max_people != old.max_people)
+        running
+            && (self.mode != old.mode
+                || self.max_people != old.max_people
+                || self.tolerance_px != old.tolerance_px)
     }
     pub fn load(path: &Path) -> Result<Self, String> {
         if !path.exists() {
