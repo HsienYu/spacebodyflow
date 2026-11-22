@@ -722,6 +722,28 @@ class PreviewSender:
     def close(self): self.socket.close()
 
 
+class StallWatch:
+    """Camera stall detection that starts once the pose model has loaded.
+
+    The first start on a new Mac imports MediaPipe (which builds matplotlib's font cache) and
+    loads its libraries for the first time; that can take far longer than the `stall_s` a
+    running camera may pause, so loading has its own limit, `startup_s`."""
+    def __init__(self, stall_s=5., startup_s=180., clock=time.monotonic):
+        self.stall_s=stall_s; self.startup_s=startup_s; self.clock=clock
+        self.started=clock(); self.last=None
+    def seen(self): self.last=self.clock()
+    def check(self, ready):
+        now=self.clock()
+        if self.last is None:
+            if not ready:
+                if now-self.started>self.startup_s:
+                    raise RuntimeError(f'pose model did not load within {self.startup_s:.0f} s')
+                return
+            self.last=now  # loaded: the stall clock starts now
+        if now-self.last>self.stall_s:
+            raise RuntimeError(f'camera stalled for {self.stall_s:g} s; run --list-cameras and check connection')
+
+
 ANKLE_HEIGHT_M=.07
 
 

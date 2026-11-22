@@ -20,4 +20,6 @@ Complete runner output for S2 is saved under gitignored `tests/sensing/results/`
 
 `test_mono_preview.py` covers the one-camera preview (2026-11-22): each detection gets a tracker status (tracked, ignored extra person in Single, outside, unplaced) and a floor point, a person walking out is reported outside, floor points project like the camera (NaN behind it, through the lens model when given), ignored people are drawn grey and the tracked one in colour, the area outline and foot points are drawn, and the `run` loop sends the annotated preview.
 
+`test_startup.py` covers the first start on a new Mac (2026-11-22): the stall clock starts once the pose model has loaded (loading may take up to 180 s, then a 5 s pause is a stall), a received frame counts as loaded, a model that never loads fails with its own message, and the one-camera loop survives a slow load but still reports a camera that stops afterwards.
+
 `test_udp_size.py` covers the macOS datagram limit (2026-11-22): both senders explicitly request a 64 KB send buffer (macOS refuses datagrams above its 9216-byte default with "Message too long"), and a failed preview send is counted and reported once on stderr. Full run: `tests/sensing/results/udp-size-pytest.txt` (local).

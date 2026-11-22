@@ -18,9 +18,12 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, MonoTracker, PreviewSender, TrackingArea, area_outline, project_floor, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
+from core import NAMES, MonoTracker, PreviewSender, StallWatch, TrackingArea, area_outline, project_floor, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
 
 HERE=Path(__file__).resolve().parent
+# A running camera may pause this long; loading the pose model may take up to STARTUP_S.
+STALL_S=5.
+STARTUP_S=180.
 
 
 def matching_log_fields(errors_px, refused_pairs):
@@ -239,7 +242,7 @@ def world_landmarks(result):
     return people
 
 
-def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None,with_world=False,with_frame=False):
+def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None,with_world=False,with_frame=False,ready=None):
     """`with_frame` also hands the frame and its raw (lens-distorted) landmarks to the caller,
     which then draws the preview itself after tracking."""
     try:
@@ -248,6 +251,7 @@ def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undi
         from mediapipe.tasks.python import vision
         options=vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(model)),running_mode=vision.RunningMode.VIDEO,num_poses=num_poses)
         with vision.PoseLandmarker.create_from_options(options) as detector:
+            if ready is not None: ready.set()
             last_ms=-1; pending=first_frame
             while not stop.is_set():
                 arrival,frame=pending if pending is not None else capture.read()
@@ -294,8 +298,10 @@ def run_mono(args, all_devices):
             phost,pport=args.preview_target.rsplit(':',1)
             preview=PreviewSender((phost,int(pport)))
         num_poses=3 if args.people=='single' else args.max_people+2
+        loaded=threading.Event()
+        print('Loading the pose model (the first start on a Mac can take a minute)',flush=True)
         thread=threading.Thread(target=worker,args=('a',cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),None,True),
-                                kwargs=dict(with_frame=preview is not None),daemon=True)
+                                kwargs=dict(with_frame=preview is not None,ready=loaded),daemon=True)
         thread.start()
         area=TrackingArea.from_marks(marks,args.area_margin)
         tracker=MonoTracker(np.asarray(cal['intrinsics']),(np.asarray(cal['rotation']),np.asarray(cal['translation'])),
@@ -304,16 +310,16 @@ def run_mono(args, all_devices):
         # The taped area as this calibration sees it, drawn on the raw camera frame.
         outline=project_floor(area_outline(TrackingArea.from_marks(marks)),*lens)
         count=0; frames=0; misses=0; latencies=[]; people=0; outside=0
-        last_report=time.monotonic(); last_seen=time.monotonic()
+        last_report=time.monotonic(); watch=StallWatch(STALL_S,STARTUP_S)
         try:
             while True:
                 if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
                 if stop.is_set(): break
                 try: _,(arrival,payload_in)=q.get(timeout=.1)
                 except queue.Empty:
-                    if time.monotonic()-last_seen>5: raise RuntimeError('camera stalled for 5 s; run --list-cameras and check connection')
+                    watch.check(loaded.is_set())
                     continue
-                last_seen=time.monotonic(); count+=1
+                watch.seen(); count+=1
                 views,worlds=payload_in[:2]
                 result=tracker.process(views,worlds,arrival)
                 if preview is not None and len(payload_in)==4:
@@ -391,12 +397,15 @@ def run(args):
         if not args.no_preview:
             phost,pport=args.preview_target.rsplit(':',1)
             preview=PreviewSender((phost,int(pport)))
-        threads=[]
+        threads=[]; loaded=[]
         num_poses=3 if args.people=='single' else args.max_people+2
+        print('Loading the pose model (the first start on a Mac can take a minute)',flush=True)
         for side,cap in zip('ab',captures):
+            event=threading.Event(); loaded.append(event)
             size=(cap.first[1].shape[1],cap.first[1].shape[0])
             cal=cals[0 if side=='a' else 1]
-            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),preview),daemon=True)
+            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),preview),
+                                  kwargs=dict(ready=event),daemon=True)
             thread.start(); threads.append(thread)
         tracker=MultiPersonTracker(np.asarray(cals[0]['intrinsics']),
                                   (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
@@ -410,16 +419,16 @@ def run(args):
         if args.tolerance_px is not None:
             print(f'Calibration tolerance: {args.tolerance_px:g} px (quick test; accuracy reduced above 5 px)',flush=True)
         pairer=Pairer(int(args.pair_ms*1e6)); counts={'a':0,'b':0}; pairs=0; misses=0; skews=[]; latencies=[]; people=0; outside=0; unmatched_a=0; unmatched_b=0; epipolar_errors=[]; refused_pairs=0
-        last_report=time.monotonic(); last_seen=time.monotonic()
+        last_report=time.monotonic(); watch=StallWatch(STALL_S,STARTUP_S)
         try:
             while True:
                 if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
                 if stop.is_set(): break
                 try: side,item=q.get(timeout=.1)
                 except queue.Empty:
-                    if time.monotonic()-last_seen>5: raise RuntimeError('camera stalled for 5 s; run --list-cameras and check connection')
+                    watch.check(all(e.is_set() for e in loaded))
                     continue
-                last_seen=time.monotonic(); counts[side]+=1
+                watch.seen(); counts[side]+=1
                 for a,b,skew in pairer.push(side,item):
                     t_capture=min(a[0],b[0]); result=tracker.process(a[1],b[1],t_capture)
                     selected=result['people']

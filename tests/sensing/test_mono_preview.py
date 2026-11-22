@@ -127,7 +127,7 @@ def test_run_mono_sends_the_annotated_preview(tmp_path, monkeypatch):
         def close(self): pass
 
     def fake_worker(side, capture, first, size, output, errors, stop, model, num_poses, undistort=None,
-                    preview=None, with_world=False, with_frame=False):
+                    preview=None, with_world=False, with_frame=False, ready=None):
         assert with_world and with_frame and preview is None
         for t, views, worlds in frames([((1., 1.), (1.2, 1.2)), ((4.5, 1.), (4.5, 1.))], 6):
             output.put((side, (t + 1, (views, worlds, np.zeros((720, 1280, 3), np.uint8), views))))
