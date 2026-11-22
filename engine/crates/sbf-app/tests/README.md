@@ -26,3 +26,5 @@ An inline Rust unit test in `src/lib.rs` covers the private cancellation writer:
 `calibration_feedback.rs` covers the calibration verdict (fail above 5 px per camera, NaN never passes), restoring the last clicks per camera uniqueID (other cameras, other mark counts, out-of-range and oversized files refused), finding the newest clicks file, and the tracking warning from the sensing log (all pairs refused, people outside the area, newest line only). Full run: `results/calibration-feedback-tests.txt`.
 
 `lens_capture.rs` covers the lens step in the app: lens file and frame folder named by the hex of the camera uniqueID (as sensing does; hostile ids stay inside the folder), the capture ticker (interval and cap), saving preview frames as PNG, and parsing the lens result and file. Full run: `results/lens-tests.txt`.
+
+`point_select.rs` covers fine-tuning one calibration point (2026-11-22): the preview transform keeps a selected point in view when zoomed (also at the bottom edge where the user's mark 2 sat), arrow nudges of 1 or 10 px clamped to the image, and picking the nearest point within reach. Full run: `results/point-select-tests.txt`.

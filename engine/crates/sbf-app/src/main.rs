@@ -7,8 +7,8 @@ use sbf_app::{
     calibration::{
         CalibrationResult, CaptureTicker, Click, ClickSession, Frame, LensInfo, MarksTable,
         PreviewPhase, PreviewSession, apply_preview_zoom, calibration_verdict, latest_clicks_file,
-        lens_file, lens_frames_dir, load_lens_info, parse_lens_output, parse_results,
-        restore_clicks, save_frame_png,
+        lens_file, lens_frames_dir, load_lens_info, nudge, parse_lens_output, parse_results,
+        pick_point, preview_transform, restore_clicks, save_frame_png,
     },
     center::{CenterPhase, CenterSampler},
     dancer_position_label, draw_view_controls,
@@ -172,6 +172,8 @@ struct CalibrationUi {
     status: String,
     /// Image sizes the restored clicks were made at, checked against the first live frames.
     restored_sizes: Option<[[u32; 2]; 2]>,
+    /// The point being fine-tuned: (camera side, mark index).
+    selected: Option<(usize, usize)>,
     /// Checkerboard frames being saved from the previews (lens step).
     lens_capture: Option<[CaptureTicker; 2]>,
     lens_frames: [usize; 2],
@@ -230,6 +232,7 @@ impl CalibrationUi {
             solve_group: None,
             status: String::new(),
             restored_sizes: None,
+            selected: None,
             lens_capture: None,
             lens_frames: [0, 0],
             lens: [None, None],
@@ -424,6 +427,7 @@ impl CalibrationUi {
     fn reset_clicks(&mut self) {
         self.clicks = ClickSession::new(self.clicks.marks.clone());
         self.result = None;
+        self.selected = None;
     }
     fn solve(&mut self) -> Result<(), String> {
         self.clicks.marks.validate()?;
@@ -912,6 +916,16 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
         &mut renderer,
         &mut solved,
         &dir.join("calibration-result.png"),
+        "Display",
+    )?;
+    if let Some(calibration) = &mut solved.calibration {
+        calibration.selected = Some((0, 2));
+        calibration.zoom[0] = 4.0;
+    }
+    screenshot_app(
+        &mut renderer,
+        &mut solved,
+        &dir.join("calibration-selected-zoom.png"),
         "Display",
     )?;
     let mut countdown = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
@@ -3423,7 +3437,26 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
         }
         ui.add(egui::Slider::new(&mut screen.zoom[side], 1.0..=8.0).text("Zoom"));
     });
-    if let Some(i) = screen.clicks.next_index(side) {
+    if screen
+        .selected
+        .is_some_and(|(s, i)| s == side && screen.clicks.point(side, i).is_none())
+    {
+        screen.selected = None; // the point was undone or cleared
+    }
+    let selected = screen.selected.filter(|(s, _)| *s == side).map(|(_, i)| i);
+    if let Some(i) = selected {
+        let p = screen.clicks.point(side, i).unwrap_or([0.0, 0.0]);
+        ui.horizontal(|ui| {
+            ui.colored_label(
+                egui::Color32::YELLOW,
+                format!("Selected mark {i} at x {:.1}, y {:.1} px", p[0], p[1]),
+            );
+            if ui.small_button("Deselect").clicked() {
+                screen.selected = None;
+            }
+        });
+        ui.label("Arrows move 1 px (Shift: 10 px); click in the image to move it there; drag it; Esc deselects.");
+    } else if let Some(i) = screen.clicks.next_index(side) {
         let mark = screen.clicks.marks.marks()[i];
         ui.label(format!(
             "Click mark {i} (x {:.2}, y {:.2}, z {:.2})",
@@ -3437,17 +3470,25 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
     } else {
         ui.label("All marks assigned for this camera");
     }
-    ui.label("Hold Shift and scroll or pinch to zoom; drag an existing point to adjust it.");
+    ui.label("Click a point to select it for fine-tuning. Hold Shift and scroll or pinch to zoom (centred on the selected point).");
+    let source = screen.sizes[side];
     let width = ui.available_width().max(100.0);
+    let height = (width * source[1].max(1) as f32 / source[0].max(1) as f32).clamp(200.0, 560.0);
     let (rect, response) =
-        ui.allocate_exact_size(egui::vec2(width, 240.0), egui::Sense::click_and_drag());
+        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, egui::Color32::from_gray(22));
-    let source = screen.sizes[side];
-    let fit = (rect.width() / source[0] as f32).min(rect.height() / source[1] as f32);
-    let scale = fit * screen.zoom[side];
-    let image_size = egui::vec2(source[0] as f32 * scale, source[1] as f32 * scale);
-    let image_rect = egui::Rect::from_center_size(rect.center(), image_size);
+    let focus = selected.and_then(|i| screen.clicks.point(side, i));
+    let (scale, offset) = preview_transform(
+        [rect.width(), rect.height()],
+        source,
+        screen.zoom[side],
+        focus,
+    );
+    let image_rect = egui::Rect::from_min_size(
+        rect.min + egui::vec2(offset[0], offset[1]),
+        egui::vec2(source[0] as f32 * scale, source[1] as f32 * scale),
+    );
     if let Some(texture) = &screen.textures[side] {
         painter.image(
             texture.id(),
@@ -3466,20 +3507,20 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
     }
     screen.zoom[side] = apply_preview_zoom(ui.ctx(), response.hovered(), screen.zoom[side]);
     let to_screen = |p: [f32; 2]| image_rect.min + egui::vec2(p[0] * scale, p[1] * scale);
+    let on_screen: Vec<Option<[f32; 2]>> = (0..screen.clicks.states(side).len())
+        .map(|i| {
+            screen.clicks.point(side, i).map(|p| {
+                let q = to_screen(p);
+                [q.x, q.y]
+            })
+        })
+        .collect();
     if response.drag_started() {
         if let Some(pos) = response.interact_pointer_pos() {
-            screen.dragging[side] = screen
-                .clicks
-                .states(side)
-                .iter()
-                .enumerate()
-                .filter_map(|(i, state)| match state {
-                    Click::Point(p) => Some((i, to_screen(*p).distance(pos))),
-                    _ => None,
-                })
-                .filter(|(_, distance)| *distance < 14.0)
-                .min_by(|a, b| a.1.total_cmp(&b.1))
-                .map(|(i, _)| i);
+            screen.dragging[side] = pick_point(&on_screen, [pos.x, pos.y], 14.0);
+            if let Some(i) = screen.dragging[side] {
+                screen.selected = Some((side, i));
+            }
         }
     }
     if response.dragged() {
@@ -3494,7 +3535,7 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
     if response.drag_stopped() {
         screen.dragging[side] = None;
     }
-    if response.clicked() && screen.result.is_none() {
+    if response.clicked() {
         if let Some(pos) = response
             .interact_pointer_pos()
             .filter(|p| image_rect.contains(*p))
@@ -3503,8 +3544,44 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
                 (pos.x - image_rect.min.x) / scale,
                 (pos.y - image_rect.min.y) / scale,
             ];
-            if let Err(e) = screen.clicks.click(side, p) {
-                screen.status = e;
+            if let Some(i) = pick_point(&on_screen, [pos.x, pos.y], 14.0) {
+                // Clicking an existing point selects it for fine-tuning.
+                screen.selected = Some((side, i));
+            } else if let Some(i) = selected {
+                let _ = screen.clicks.adjust(side, i, p);
+            } else if screen.result.is_none() {
+                if let Err(e) = screen.clicks.click(side, p) {
+                    screen.status = e;
+                }
+            }
+        }
+    }
+    if let Some(i) = selected {
+        let (dir, coarse, escape) = ui.input(|input| {
+            let mut d = [0, 0];
+            if input.key_pressed(egui::Key::ArrowLeft) {
+                d[0] -= 1;
+            }
+            if input.key_pressed(egui::Key::ArrowRight) {
+                d[0] += 1;
+            }
+            if input.key_pressed(egui::Key::ArrowUp) {
+                d[1] -= 1;
+            }
+            if input.key_pressed(egui::Key::ArrowDown) {
+                d[1] += 1;
+            }
+            (
+                d,
+                input.modifiers.shift,
+                input.key_pressed(egui::Key::Escape),
+            )
+        });
+        if escape {
+            screen.selected = None;
+        } else if dir != [0, 0] && !ui.ctx().text_edit_focused() {
+            if let Some(p) = screen.clicks.point(side, i) {
+                let _ = screen.clicks.adjust(side, i, nudge(p, dir, coarse, source));
             }
         }
     }
@@ -3525,6 +3602,17 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
                     egui::Color32::GREEN
                 },
             );
+            if selected == Some(i) {
+                painter.circle_stroke(pos, 11.0, egui::Stroke::new(2.0, egui::Color32::YELLOW));
+                painter.line_segment(
+                    [pos - egui::vec2(18.0, 0.0), pos + egui::vec2(18.0, 0.0)],
+                    egui::Stroke::new(1.0, egui::Color32::YELLOW),
+                );
+                painter.line_segment(
+                    [pos - egui::vec2(0.0, 18.0), pos + egui::vec2(0.0, 18.0)],
+                    egui::Stroke::new(1.0, egui::Color32::YELLOW),
+                );
+            }
             painter.text(
                 pos + egui::vec2(8.0, -8.0),
                 egui::Align2::LEFT_CENTER,

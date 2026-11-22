@@ -2,8 +2,7 @@
 //! "可以有校正失敗的顯示" (show calibration failure) and
 //! "存好的 marker 不會讀取 讓我下次可以微調" (reload the saved clicks to fine-tune them).
 use sbf_app::calibration::{
-    CalibrationResult, Click, ClickSession, MarksTable, calibration_verdict, latest_clicks_file,
-    restore_clicks,
+    CalibrationResult, Click, MarksTable, calibration_verdict, latest_clicks_file, restore_clicks,
 };
 use sbf_app::sensing::tracking_warning;
 
