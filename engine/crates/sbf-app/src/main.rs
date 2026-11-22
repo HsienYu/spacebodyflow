@@ -216,11 +216,12 @@ impl CalibrationUi {
         marks: MarksTable,
         preview: Option<PreviewSession>,
     ) -> Self {
+        let cameras = if ids[1].is_empty() { 1 } else { 2 };
         Self {
             root,
             ids,
             names,
-            clicks: ClickSession::new(marks),
+            clicks: ClickSession::with_cameras(marks, cameras),
             preview,
             frames: [None, None],
             textures: [None, None],
@@ -240,8 +241,12 @@ impl CalibrationUi {
             lens_rx: None,
         }
     }
+    /// 1 when camera B is None (one-camera mode), else 2.
+    fn cameras(&self) -> usize {
+        if self.ids[1].is_empty() { 1 } else { 2 }
+    }
     fn refresh_lens(&mut self) {
-        for side in 0..2 {
+        for side in 0..self.cameras() {
             self.lens_frames[side] = count_frames(&lens_frames_dir(&self.root, &self.ids[side]));
             self.lens[side] = load_lens_info(&lens_file(&self.root, &self.ids[side])).transpose();
         }
@@ -257,7 +262,7 @@ impl CalibrationUi {
         }
     }
     fn delete_lens_frames(&mut self) {
-        for side in 0..2 {
+        for side in 0..self.cameras() {
             let dir = lens_frames_dir(&self.root, &self.ids[side]);
             if dir.is_dir() {
                 if let Err(e) = fs::remove_dir_all(&dir) {
@@ -295,7 +300,12 @@ impl CalibrationUi {
                         .to_owned())
                 }
             };
-            let _ = tx.send([run(0), run(1)]);
+            let b = if ids[1].is_empty() {
+                Err("one-camera mode".to_string())
+            } else {
+                run(1)
+            };
+            let _ = tx.send([run(0), b]);
         });
         self.lens_rx = Some(rx);
         self.status = "Computing the lens for both cameras (up to a minute)…".into();
@@ -311,7 +321,7 @@ impl CalibrationUi {
                 restore_clicks(
                     &self.clicks.marks,
                     &text,
-                    [self.ids[0].as_str(), self.ids[1].as_str()],
+                    &[self.ids[0].as_str(), self.ids[1].as_str()][..self.cameras()],
                 )
             });
         match restored {
@@ -369,7 +379,10 @@ impl CalibrationUi {
                 if let Some(sizes) = self.restored_sizes {
                     if sizes[side] != [frame.width, frame.height] {
                         self.restored_sizes = None;
-                        self.clicks = ClickSession::new(self.clicks.marks.clone());
+                        self.clicks = ClickSession::with_cameras(
+                            self.clicks.marks.clone(),
+                            self.clicks.cameras(),
+                        );
                         self.status = format!(
                             "Last points were made at {}x{}, the camera now gives {}x{}: click the marks again",
                             sizes[side][0], sizes[side][1], frame.width, frame.height
@@ -394,8 +407,12 @@ impl CalibrationUi {
         if let Some(rx) = &self.lens_rx {
             if let Ok(results) = rx.try_recv() {
                 self.lens_rx = None;
-                let ok = results.iter().all(|r| r.is_ok());
+                let n = self.cameras();
+                let ok = results.iter().take(n).all(|r| r.is_ok());
                 self.lens = results.map(Some);
+                if n == 1 {
+                    self.lens[1] = None;
+                }
                 self.status = if ok {
                     "Lens measured for both cameras: press Calibrate again (your points are kept)"
                         .into()
@@ -426,7 +443,7 @@ impl CalibrationUi {
         }
     }
     fn reset_clicks(&mut self) {
-        self.clicks = ClickSession::new(self.clicks.marks.clone());
+        self.clicks = ClickSession::with_cameras(self.clicks.marks.clone(), self.clicks.cameras());
         self.result = None;
         self.selected = None;
     }
@@ -445,7 +462,7 @@ impl CalibrationUi {
             (&*self.ids[0], &*self.names[0], self.sizes[0]),
             (&*self.ids[1], &*self.names[1], self.sizes[1]),
         ];
-        let json = self.clicks.json(cameras)?;
+        let json = self.clicks.json(&cameras[..self.cameras()])?;
         let run_dir = self.root.join("sensing/runs");
         fs::create_dir_all(&run_dir).map_err(|e| e.to_string())?;
         let clicks_path = run_dir.join(format!(
@@ -457,7 +474,13 @@ impl CalibrationUi {
         ));
         fs::write(&clicks_path, json).map_err(|e| e.to_string())?;
         let child = Command::new(self.root.join("sensing/run-mac.sh"))
-            .args(["--cam-a", &self.ids[0], "--cam-b", &self.ids[1], "--marks"])
+            .args(["--cam-a", &self.ids[0]])
+            .args(if self.cameras() == 2 {
+                vec!["--cam-b", &self.ids[1]]
+            } else {
+                vec![]
+            })
+            .arg("--marks")
             .arg(self.root.join("sensing/marks.json"))
             .arg("--calibrate-from-clicks")
             .arg(&clicks_path)
@@ -481,7 +504,7 @@ impl CalibrationUi {
                         out.status.code().unwrap_or(-1),
                         &String::from_utf8_lossy(&out.stdout),
                         &String::from_utf8_lossy(&out.stderr),
-                        [&id_a, &id_b],
+                        &[id_a.as_str(), id_b.as_str()][..if id_b.is_empty() { 1 } else { 2 }],
                     )
                 });
             let _ = tx.send(result);
@@ -886,6 +909,29 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
         &mut renderer,
         &mut half,
         &dir.join("calibration-half-clicked.png"),
+        "Display",
+    )?;
+    let mut one = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
+    one.receiver = None;
+    let mut calibration = CalibrationUi::with_data(
+        PathBuf::new(),
+        ["stub-a".into(), String::new()],
+        ["Camera A (stub)".into(), String::new()],
+        marks.clone(),
+        None,
+    );
+    calibration.frames = [Some(synthetic_preview_frame(0)), None];
+    for i in 0..4 {
+        calibration
+            .clicks
+            .click(0, [90.0 + i as f32 * 95.0, 130.0 + i as f32 * 18.0])?;
+    }
+    calibration.status = "One camera: camera A only".into();
+    one.calibration = Some(calibration);
+    screenshot_app(
+        &mut renderer,
+        &mut one,
+        &dir.join("calibration-one-camera.png"),
         "Display",
     )?;
     let mut solved = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
@@ -1688,11 +1734,10 @@ impl App {
         }
     }
     fn open_calibration(&mut self) {
-        if self.selected_a.is_empty()
-            || self.selected_b.is_empty()
-            || self.selected_a == self.selected_b
-        {
-            self.status = "Select two different cameras before calibration".into();
+        if self.selected_a.is_empty() || self.selected_a == self.selected_b {
+            self.status =
+                "Select camera A, and a different camera B or None (one camera), before calibration"
+                    .into();
             return;
         }
         if let Some(source) = &mut self.supervisor {
@@ -1921,10 +1966,15 @@ impl App {
             if self.input_mode == InputMode::Cameras {
                 if let Some(s) = &mut self.supervisor {
                     for (label, selected) in [("A", &mut self.selected_a), ("B", &mut self.selected_b)] {
+                        let empty = if label == "B" { "None (one camera)" } else { "Select" };
                         egui::ComboBox::from_id_salt(format!("camera-{label}"))
-                            .selected_text(s.cameras().iter().find(|c| c.id == *selected).map(|c| c.name.as_str()).unwrap_or(if selected.is_empty() { "Select" } else { selected.as_str() }))
-                            .show_ui(ui, |ui| { for c in s.cameras() { ui.selectable_value(selected, c.id.clone(), &c.name).on_hover_text(&c.id); } });
+                            .selected_text(s.cameras().iter().find(|c| c.id == *selected).map(|c| c.name.as_str()).unwrap_or(if selected.is_empty() { empty } else { selected.as_str() }))
+                            .show_ui(ui, |ui| {
+                                if label == "B" { ui.selectable_value(selected, String::new(), "None (one camera)").on_hover_text("Track with camera A only: position from the feet on the floor; jumps read as moving away"); }
+                                for c in s.cameras() { ui.selectable_value(selected, c.id.clone(), &c.name).on_hover_text(&c.id); }
+                            });
                     }
+                    if self.selected_b.is_empty() && !self.selected_a.is_empty() { ui.colored_label(egui::Color32::YELLOW, "one camera"); }
                     if ui.button("Refresh").clicked() { if let Err(e) = s.refresh() { self.status = e; } }
                     if ui.button("Start").clicked() { start_cameras=true; }
                     if ui.button("Stop").clicked() { s.stop(); }
@@ -2406,6 +2456,7 @@ impl App {
         let mut close = false;
         let volume = self.state.engine.settings().volume_size_m;
         let screen = self.calibration.as_mut().unwrap();
+        let n = screen.cameras();
         ui.horizontal(|ui| {
             ui.heading("Camera calibration");
             if ui.button("Back").clicked() {
@@ -2520,7 +2571,7 @@ impl App {
         );
         ui.horizontal_wrapped(|ui| {
             ui.label("Lens:");
-            for side in 0..2 {
+            for side in 0..n {
                 let cam = ["A", "B"][side];
                 match &screen.lens[side] {
                     Some(Ok(info)) => {
@@ -2553,15 +2604,19 @@ impl App {
             {
                 screen.toggle_lens_capture();
             }
-            ui.label(format!(
-                "frames A {} / B {}",
-                screen.lens_frames[0], screen.lens_frames[1]
-            ));
+            ui.label(if n == 2 {
+                format!(
+                    "frames A {} / B {}",
+                    screen.lens_frames[0], screen.lens_frames[1]
+                )
+            } else {
+                format!("frames A {}", screen.lens_frames[0])
+            });
             if ui
                 .add_enabled(
                     !capturing
                         && screen.lens_rx.is_none()
-                        && screen.lens_frames.iter().all(|&n| n > 0),
+                        && screen.lens_frames[..n].iter().all(|&f| f > 0),
                     egui::Button::new(if screen.lens_rx.is_some() {
                         "Computing lens…"
                     } else {
@@ -2582,11 +2637,11 @@ impl App {
                 screen.delete_lens_frames();
             }
         });
-        if screen.lens.iter().any(|l| !matches!(l, Some(Ok(_)))) {
+        if screen.lens[..n].iter().any(|l| !matches!(l, Some(Ok(_)))) {
             ui.small("Wide-angle cameras: do the lens step first. Print sensing/checkerboard-9x6-A3.pdf at 100 % and glue it flat; press Capture board frames; show the board to camera A for about 30 s (move slowly over the whole image, tilted and near/far), then to camera B; Stop; Compute lens; then Calibrate.");
         }
-        ui.columns(2, |cols| {
-            for side in 0..2 {
+        ui.columns(n, |cols| {
+            for side in 0..n {
                 draw_calibration_preview(&mut cols[side], screen, side);
             }
         });
@@ -2622,7 +2677,7 @@ impl App {
                         if ui.small_button("Delete").clicked() {
                             action = Some((i, 0));
                         }
-                        for side in 0..2 {
+                        for side in 0..n {
                             let status = match screen.clicks.states(side).get(i) {
                                 Some(Click::Point(_)) => "set",
                                 Some(Click::Hidden) => "hidden",
