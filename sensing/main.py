@@ -18,7 +18,7 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, load_calibration, load_marks, select_camera
+from core import NAMES, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
 
 HERE=Path(__file__).resolve().parent
 
@@ -99,6 +99,65 @@ def write_calibration(device, result, root=HERE):
     return result
 
 
+def lens_path(camera_id, root=HERE):
+    """Per-camera lens file. The name is the hex of the uniqueID, so the app can find it too."""
+    return Path(root)/'runs'/'lens'/f"{str(camera_id).encode('utf-8').hex()[:200]}.json"
+
+
+def load_lens(camera_id, image_size, root=HERE):
+    """(K, distortion) measured for this camera, None when there is no lens file."""
+    path=lens_path(camera_id,root)
+    if not path.exists(): return None
+    try:
+        d=json.loads(path.read_text(encoding='utf-8'))
+        K=np.asarray(d['intrinsics'],float); dist=np.asarray(d['distortion'],float).ravel()
+        assert d.get('v')==1 and d['camera_id']==camera_id
+        assert K.shape==(3,3) and np.isfinite(K).all() and K[0,0]>0 and K[1,1]>0
+        assert dist.size in (4,5,8,12,14) and np.isfinite(dist).all()
+    except (OSError,json.JSONDecodeError,KeyError,TypeError,ValueError,AssertionError) as exc:
+        raise ValueError(f'malformed lens file {path}; redo the lens step') from exc
+    if list(d.get('image_size',[]))!=list(image_size):
+        raise ValueError(f"lens was measured at image size {d.get('image_size')} but the camera gives {list(image_size)}; redo the lens step")
+    return K,dist
+
+
+FRAME_SUFFIXES={'.png','.jpg','.jpeg'}
+
+
+def lens_from_frames(frames_dir, camera_id, camera_name, pattern=(9,6), root=HERE, max_frames=200):
+    """Find the checkerboard in saved frames of one camera, solve its lens, write the lens file."""
+    files=sorted(p for p in Path(frames_dir).iterdir() if p.suffix.lower() in FRAME_SUFFIXES)[:max_frames]
+    if not files: raise ValueError(f'no frames in {frames_dir}')
+    views=[]; size=None
+    for f in files:
+        image=cv2.imread(str(f),cv2.IMREAD_GRAYSCALE)
+        if image is None: continue
+        here=(image.shape[1],image.shape[0])
+        if size is None: size=here
+        if here!=size: raise ValueError(f'frames have different sizes ({size} and {here})')
+        corners=find_board(image,pattern)
+        if corners is not None: views.append(corners)
+    try:
+        result=calibrate_lens(views,pattern,size)
+    except ValueError as exc:
+        raise ValueError(f'Lens for {camera_name}: board found in {len(views)} of {len(files)} frames; need at least 10. Move the board slowly, in good light, over the whole image. ({exc})') from exc
+    if result['rms_px']>2:
+        raise ValueError(f"Lens for {camera_name}: RMS {result['rms_px']:.2f} px is too high; capture again with a flat board and slower moves")
+    result.update(camera_id=camera_id,camera_name=camera_name,frames=len(files),pattern=list(pattern))
+    path=lens_path(camera_id,root); path.parent.mkdir(parents=True,exist_ok=True)
+    tmp=path.with_suffix('.tmp'); tmp.write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8'); tmp.replace(path)
+    print(json.dumps({k:result[k] for k in ('camera_id','camera_name','rms_px','views','frames','coverage_pct','intrinsics')},allow_nan=False),flush=True)
+    return result
+
+
+def undistorter(K, dist):
+    """A function mapping camera pixels to ideal pinhole pixels, or None without a lens model."""
+    d=np.asarray(dist if dist is not None else [],float).ravel()
+    if d.size==0 or not d.any(): return None
+    K=np.asarray(K,float)
+    return lambda pts: undistort_pixels(pts,K,d)
+
+
 def calibrate_from_clicks(path, marks_path, cam_a, cam_b, fov, root=HERE):
     if not cam_a or not cam_b or cam_a==cam_b:
         raise ValueError('two distinct selected cameras are required')
@@ -128,7 +187,8 @@ def calibrate_from_clicks(path, marks_path, cam_a, cam_b, fov, root=HERE):
                 raise ValueError('at least 4 visible marks including mark 0 are required')
             selected=marks[indices]
             points=[clicks[i] for i in indices]
-            result=calibrate(selected,points,size,fov)
+            lens=load_lens(device['id'],size,root)
+            result=calibrate(selected,points,size,fov,K=lens[0] if lens else None,dist=lens[1] if lens else None)
             result['mark_indices']=indices
             result['worst_mark']=indices[result['worst_mark']]
             results.append((device,result))
@@ -147,11 +207,14 @@ def calibrate_camera(capture,marks,fov):
     return result
 
 
-def landmarks(result,size):
+def landmarks(result,size,undistort=None):
     w,h=size
     poses=[]
     for pts in result.pose_landmarks or []:
         values={name:((float(pts[i].x*w),float(pts[i].y*h)),float(np.clip(pts[i].visibility,0,1))) for i,name in NAMES.items() if np.isfinite((pts[i].x,pts[i].y,pts[i].visibility)).all() and pts[i].visibility>=.2}
+        if undistort is not None and values:
+            names=list(values); fixed=undistort([values[n][0] for n in names])
+            values={n:((float(fixed[k][0]),float(fixed[k][1])),values[n][1]) for k,n in enumerate(names) if np.isfinite(fixed[k]).all()}
         for derived,left,right in [('pelvis','left_hip','right_hip'),('neck','left_shoulder','right_shoulder')]:
             if left in values and right in values:
                 a,ca=values[left]; b,cb=values[right]
@@ -161,7 +224,7 @@ def landmarks(result,size):
     return poses
 
 
-def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses):
+def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None):
     try:
         import mediapipe as mp
         from mediapipe.tasks import python
@@ -175,12 +238,16 @@ def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses):
                 image=mp.Image(image_format=mp.ImageFormat.SRGB,data=frame)
                 stamp=max(last_ms+1,arrival//1_000_000); last_ms=stamp
                 found=detector.detect_for_video(image,stamp)
-                output.put((side,(arrival,landmarks(found,size))))
+                output.put((side,(arrival,landmarks(found,size,undistort))))
     except Exception as exc:
         errors.put((side,str(exc))); stop.set()
 
 
 def run(args):
+    if args.lens_from_frames:
+        if not args.cam_id: raise ValueError('--cam-id is required with --lens-from-frames')
+        lens_from_frames(args.lens_from_frames,args.cam_id,args.cam_name,args.pattern)
+        return
     if args.calibrate_from_clicks:
         calibrate_from_clicks(args.calibrate_from_clicks,args.marks,args.cam_a,args.cam_b,args.fov)
         return
@@ -208,7 +275,7 @@ def run(args):
             path=calibration_path(cap.device)
             if not path.exists(): raise ValueError(f'no calibration for {cap.device["name"]}; run with --calibrate first')
             cal=load_calibration(path,cap.device,size)
-            print(f"Calibration: {cap.device['name']} RMS {cal['rms_px']:.2f} px")
+            print(f"Calibration: {cap.device['name']} RMS {cal['rms_px']:.2f} px; lens {'corrected' if cal['distortion'] else 'not corrected'}")
             if cal['rms_px']>5: print('WARNING: calibration RMS above 5 px; consider recalibration.',file=sys.stderr)
             cals.append(cal)
         host,port=args.target.rsplit(':',1)
@@ -224,7 +291,8 @@ def run(args):
         num_poses=3 if args.people=='single' else args.max_people+2
         for side,cap in zip('ab',captures):
             size=(cap.first[1].shape[1],cap.first[1].shape[0])
-            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses),daemon=True)
+            cal=cals[0 if side=='a' else 1]
+            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion'])),daemon=True)
             thread.start(); threads.append(thread)
         tracker=MultiPersonTracker(np.asarray(cals[0]['intrinsics']),
                                   (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
@@ -300,6 +368,14 @@ def main():
     parser.add_argument('--area-margin',type=area_margin,default=0.)
     parser.add_argument('--stream-version',type=int,choices=(0,1),default=1)
     parser.add_argument('--match-threshold-px',type=match_threshold)
+    def pattern(value):
+        try: cols,rows=(int(v) for v in value.lower().split('x'))
+        except ValueError as exc: raise argparse.ArgumentTypeError('pattern is inner corners like 9x6') from exc
+        if not (3<=cols<=30 and 3<=rows<=30): raise argparse.ArgumentTypeError('pattern is inner corners like 9x6')
+        return cols,rows
+    parser.add_argument('--lens-from-frames',type=Path,help='folder of saved frames of one camera showing the checkerboard')
+    parser.add_argument('--cam-id'); parser.add_argument('--cam-name',default='camera')
+    parser.add_argument('--pattern',type=pattern,default=(9,6))
     args=parser.parse_args()
     try: run(args)
     except (ValueError,RuntimeError,subprocess.CalledProcessError) as exc:
