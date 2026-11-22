@@ -222,14 +222,25 @@ pub enum Click {
 }
 pub struct ClickSession {
     pub marks: MarksTable,
+    /// 1 (camera A only) or 2.
+    cameras: usize,
     clicks: [Vec<Click>; 2],
     history: [Vec<Vec<Click>>; 2],
 }
 impl ClickSession {
+    pub fn with_cameras(marks: MarksTable, cameras: usize) -> Self {
+        let mut s = Self::new(marks);
+        s.cameras = cameras.clamp(1, 2);
+        s
+    }
+    pub fn cameras(&self) -> usize {
+        self.cameras
+    }
     pub fn new(marks: MarksTable) -> Self {
         let pending = vec![Click::Pending; marks.marks.len()];
         Self {
             marks,
+            cameras: 2,
             clicks: [pending.clone(), pending],
             history: [Vec::new(), Vec::new()],
         }
@@ -307,7 +318,7 @@ impl ClickSession {
     /// Each view has mark 0 and at least 4 clicked marks. Marks not clicked yet are skipped
     /// (sent to sensing as null, like hidden ones); more clicked marks give better accuracy.
     pub fn ready(&self) -> bool {
-        (0..2).all(|side| self.side_ready(side))
+        (0..self.cameras).all(|side| self.side_ready(side))
     }
     fn side_ready(&self, side: usize) -> bool {
         self.point(side, 0).is_some()
@@ -318,7 +329,17 @@ impl ClickSession {
                 .count()
                 >= 4
     }
-    pub fn json(&self, cameras: [(&str, &str, [u32; 2]); 2]) -> Result<String, String> {
+    pub fn json<'a>(
+        &self,
+        cameras: impl AsRef<[(&'a str, &'a str, [u32; 2])]>,
+    ) -> Result<String, String> {
+        let cameras = cameras.as_ref();
+        if cameras.len() != self.cameras {
+            return Err(format!(
+                "expected {} camera(s) for the clicks",
+                self.cameras
+            ));
+        }
         if !self.ready() {
             return Err("click both camera views before calibration".into());
         }
@@ -350,12 +371,13 @@ impl CalibrationResult {
         }
     }
 }
-pub fn parse_results(
+pub fn parse_results<'a>(
     exit: i32,
     stdout: &str,
     stderr: &str,
-    selected: [&str; 2],
+    selected: impl AsRef<[&'a str]>,
 ) -> Result<Vec<CalibrationResult>, String> {
+    let selected = selected.as_ref();
     if exit != 0 {
         return Err(format!("Calibration exited {exit}: {stderr}"));
     }
@@ -385,7 +407,8 @@ pub fn parse_results(
         }
         results.push(result);
     }
-    if results.len() != 2 || results[0].camera_id == results[1].camera_id {
+    let distinct = results.len() < 2 || results[0].camera_id != results[1].camera_id;
+    if selected.is_empty() || selected.len() > 2 || results.len() != selected.len() || !distinct {
         return Err("expected one calibration JSON line per selected camera".into());
     }
     Ok(results)
@@ -403,6 +426,7 @@ pub struct PreviewSession {
     root: PathBuf,
     log_dir: PathBuf,
     ids: [String; 2],
+    cameras: usize,
     phase: PreviewPhase,
     message: String,
     preparer: Option<SensingSupervisor>,
@@ -424,13 +448,15 @@ impl PreviewSession {
         a: &str,
         b: &str,
     ) -> Result<Self, String> {
-        if a.is_empty() || b.is_empty() || a == b {
-            return Err("Select two different cameras".into());
+        // An empty `b` previews camera A only (one-camera mode).
+        if a.is_empty() || a == b {
+            return Err("Select camera A, and a different camera B or None".into());
         }
         let mut session = Self {
             root,
             log_dir,
             ids: [a.into(), b.into()],
+            cameras: if b.is_empty() { 1 } else { 2 },
             phase: PreviewPhase::Preparing,
             message: "Preparing camera previews".into(),
             preparer: None,
@@ -466,7 +492,7 @@ impl PreviewSession {
             return Err(format!("Missing {}", path.display()));
         }
         fs::create_dir_all(&self.log_dir).map_err(|e| e.to_string())?;
-        for side in 0..2 {
+        for side in 0..self.cameras {
             let stamp = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
@@ -559,7 +585,7 @@ impl PreviewSession {
         if self.phase == PreviewPhase::Error {
             return;
         }
-        if self.latest.iter().all(Option::is_some) {
+        if self.latest[..self.cameras].iter().all(Option::is_some) {
             self.phase = PreviewPhase::Live;
             self.message = "Camera previews live".into();
         }
@@ -627,10 +653,10 @@ impl ClickSession {
             return format!("Fix the marks table first: {e}");
         }
         if !preview_live {
-            return "Wait until both camera previews show live video.".into();
+            return "Wait until the camera previews show live video.".into();
         }
         const NAMES: [&str; 2] = ["A", "B"];
-        for side in 0..2 {
+        for side in 0..self.cameras {
             if self.side_ready(side) {
                 continue;
             }
@@ -657,7 +683,9 @@ impl ClickSession {
             return g;
         }
         let mut skipped: Vec<usize> = (0..self.marks.marks().len())
-            .filter(|&i| (0..2).any(|side| self.states(side).get(i) == Some(&Click::Pending)))
+            .filter(|&i| {
+                (0..self.cameras).any(|side| self.states(side).get(i) == Some(&Click::Pending))
+            })
             .collect();
         skipped.dedup();
         if skipped.is_empty() {
@@ -707,11 +735,11 @@ pub fn calibration_verdict(results: &[CalibrationResult], tolerance_px: f32) -> 
         })
         .collect::<Vec<_>>()
         .join(", ");
-    if results.len() != 2 {
+    if results.is_empty() || results.len() > 2 {
         return (
             false,
             format!(
-                "Calibration failed: expected 2 cameras, got {}",
+                "Calibration failed: expected 1 or 2 cameras, got {}",
                 results.len()
             ),
         );
@@ -757,11 +785,12 @@ pub fn calibration_verdict(results: &[CalibrationResult], tolerance_px: f32) -> 
 
 /// Clicks from a `calibration-clicks-*.json` written by an earlier Calibrate, mapped to the
 /// selected cameras by uniqueID. Unclicked or hidden marks come back as pending.
-pub fn restore_clicks(
+pub fn restore_clicks<'a>(
     marks: &MarksTable,
     json: &str,
-    ids: [&str; 2],
+    ids: impl AsRef<[&'a str]>,
 ) -> Result<(ClickSession, [[u32; 2]; 2]), String> {
+    let ids = ids.as_ref();
     if json.len() > 1_000_000 {
         return Err("Saved clicks file is too large".into());
     }
@@ -770,9 +799,12 @@ pub fn restore_clicks(
     let cameras = v["cameras"]
         .as_array()
         .ok_or("Saved clicks have no cameras")?;
-    let mut session = ClickSession::new(marks.clone());
+    if ids.is_empty() || ids.len() > 2 {
+        return Err("Saved clicks need 1 or 2 cameras".into());
+    }
+    let mut session = ClickSession::with_cameras(marks.clone(), ids.len());
     let mut sizes = [[0u32; 2]; 2];
-    for side in 0..2 {
+    for side in 0..ids.len() {
         let cam = cameras
             .iter()
             .find(|c| c["uniqueID"].as_str() == Some(ids[side]))

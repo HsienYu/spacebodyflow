@@ -34,3 +34,7 @@ Run `sensing/.venv/bin/python -m pytest tests/sensing -q` for synthetic tests. F
 ## Live preview
 
 While tracking, sensing sends each camera's frame, downscaled to 480 px wide with the detected skeletons drawn, as one JPEG UDP datagram at most 10 times a second per camera to `--preview-target` (default `127.0.0.1:9610`; `--no-preview` turns it off). Packet: `SBFP`, version 1, side (0 = A, 1 = B), frame u32, width u16, height u16 (little endian), then the JPEG. The app shows them in the top-right of the main view (Display > Camera preview).
+
+## One camera
+
+Without `--cam-b`, sensing runs one camera (`--calibrate-from-clicks` accepts a clicks file with one camera too). The ankle rays meet the plane at ankle height (0.07 m), which fixes their camera depth; each joint is placed on its own undistorted pixel ray at that depth plus its depth offset from MediaPipe's world landmarks (camera-aligned, metric, origin between the hips). Without usable ankles the person's last pelvis depth is used for up to 1 s. People, area, entry order and output follow the two-camera rules; messages carry `"source": "mediapipe-mono"`; the log line keeps every field (`fps_b=0.0`, `cameras=1`). Limits: a jump reads as moving away from the camera, and depth detail comes from MediaPipe's estimate. Manual check: `tests/manual/one-camera.md`.

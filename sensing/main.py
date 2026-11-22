@@ -18,7 +18,7 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, PreviewSender, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
+from core import NAMES, MonoTracker, PreviewSender, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
 
 HERE=Path(__file__).resolve().parent
 
@@ -159,17 +159,18 @@ def undistorter(K, dist):
 
 
 def calibrate_from_clicks(path, marks_path, cam_a, cam_b, fov, root=HERE):
-    if not cam_a or not cam_b or cam_a==cam_b:
-        raise ValueError('two distinct selected cameras are required')
+    selected_ids=[cam_a]+([cam_b] if cam_b else [])
+    if not cam_a or cam_a==cam_b:
+        raise ValueError('one camera, or two distinct cameras, are required')
     try:
         payload=json.loads(Path(path).read_text(encoding='utf-8'))
         cameras=payload['cameras']
-        if not isinstance(cameras,list) or len(cameras)!=2:
-            raise ValueError('two cameras are required in clicks file')
+        if not isinstance(cameras,list) or len(cameras)!=len(selected_ids):
+            raise ValueError(('two cameras are' if len(selected_ids)==2 else 'one camera is')+' required in clicks file')
     except (OSError, json.JSONDecodeError, KeyError, TypeError) as exc:
         raise ValueError(f'malformed clicks file {path}: {exc}') from exc
     marks=load_marks(marks_path)
-    if {c.get('uniqueID') for c in cameras if isinstance(c,dict)} != {cam_a,cam_b}:
+    if {c.get('uniqueID') for c in cameras if isinstance(c,dict)} != set(selected_ids):
         raise ValueError('clicks file camera IDs must match selected cameras')
     results=[]
     for camera in cameras:
@@ -224,7 +225,21 @@ def landmarks(result,size,undistort=None):
     return poses
 
 
-def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None):
+def world_landmarks(result):
+    """MediaPipe world landmarks per person: metres, camera-aligned axes, origin between the hips."""
+    people=[]
+    for pts in getattr(result,'pose_world_landmarks',None) or []:
+        values={name:(np.array([float(pts[i].x),float(pts[i].y),float(pts[i].z)]),float(np.clip(pts[i].visibility,0,1)))
+                for i,name in NAMES.items() if np.isfinite((pts[i].x,pts[i].y,pts[i].z,pts[i].visibility)).all() and pts[i].visibility>=.2}
+        for derived,left,right in [('pelvis','left_hip','right_hip'),('neck','left_shoulder','right_shoulder')]:
+            if left in values and right in values:
+                values[derived]=((values[left][0]+values[right][0])/2,min(values[left][1],values[right][1]))
+        if 'nose' in values: values['head']=values['nose']
+        people.append(values)
+    return people
+
+
+def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None,with_world=False):
     try:
         import mediapipe as mp
         from mediapipe.tasks import python
@@ -238,10 +253,80 @@ def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undi
                 image=mp.Image(image_format=mp.ImageFormat.SRGB,data=frame)
                 stamp=max(last_ms+1,arrival//1_000_000); last_ms=stamp
                 found=detector.detect_for_video(image,stamp)
-                output.put((side,(arrival,landmarks(found,size,undistort))))
+                views=landmarks(found,size,undistort)
+                output.put((side,(arrival,(views,world_landmarks(found)) if with_world else views)))
                 if preview is not None: preview.maybe_send(0 if side=='a' else 1,frame,landmarks(found,size))
     except Exception as exc:
         errors.put((side,str(exc))); stop.set()
+
+
+def run_mono(args, all_devices):
+    """One camera: depth from the floor (lift_mono), same output and log fields as two cameras."""
+    device=select_camera(all_devices,args.cam_a)
+    marks=load_marks(args.marks)
+    cap=Capture(device)
+    try:
+        first=cap.read(); cap.first=first
+        size=(first[1].shape[1],first[1].shape[0])
+        print(f"Opened: {device['name']} ({device['id']}); {size[0]}x{size[1]}",flush=True)
+        if args.calibrate:
+            calibrate_camera(cap,marks,args.fov); return
+        path=calibration_path(device,HERE)
+        if not path.exists(): raise ValueError(f'no calibration for {device["name"]}; run with --calibrate first')
+        cal=load_calibration(path,device,size)
+        print(f"Calibration: {device['name']} RMS {cal['rms_px']:.2f} px; lens {'corrected' if cal['distortion'] else 'not corrected'}")
+        if cal['rms_px']>5: print('WARNING: calibration RMS above 5 px; consider recalibration.',file=sys.stderr)
+        print('Mode: one camera; position from the feet on the floor, so jumps read as moving away from the camera',flush=True)
+        host,port=args.target.rsplit(':',1)
+        sender=PoseSender((host,int(port)))
+        run_dir=HERE/'runs'/datetime.now(timezone.utc).strftime('mono-%Y%m%dT%H%M%S%fZ')
+        run_dir.mkdir(parents=True)
+        logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s',handlers=[logging.StreamHandler(),logging.FileHandler(run_dir/'run.log')])
+        print(f'Run log: {run_dir / "run.log"}')
+        stream=open(run_dir/'joints.csv','w',newline='',encoding='utf-8')
+        writer=csv.writer(stream); writer.writerow(['frame','t_capture_ns','id','name','x','y','z','conf'])
+        q=queue.Queue(maxsize=8); errors=queue.Queue(); stop=threading.Event()
+        preview=None
+        if not args.no_preview:
+            phost,pport=args.preview_target.rsplit(':',1)
+            preview=PreviewSender((phost,int(pport)))
+        num_poses=3 if args.people=='single' else args.max_people+2
+        thread=threading.Thread(target=worker,args=('a',cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),preview,True),daemon=True)
+        thread.start()
+        tracker=MonoTracker(np.asarray(cal['intrinsics']),(np.asarray(cal['rotation']),np.asarray(cal['translation'])),
+                            TrackingArea.from_marks(marks,args.area_margin),args.people,args.max_people)
+        count=0; frames=0; misses=0; latencies=[]; people=0; outside=0
+        last_report=time.monotonic(); last_seen=time.monotonic()
+        try:
+            while True:
+                if not errors.empty(): raise RuntimeError(f'camera worker failed: {errors.get()}')
+                if stop.is_set(): break
+                try: _,(arrival,(views,worlds))=q.get(timeout=.1)
+                except queue.Empty:
+                    if time.monotonic()-last_seen>5: raise RuntimeError('camera stalled for 5 s; run --list-cameras and check connection')
+                    continue
+                last_seen=time.monotonic(); count+=1
+                result=tracker.process(views,worlds,arrival)
+                selected=result['people']
+                payload=selected[0]['joints'] if selected and args.stream_version==0 else ([] if args.stream_version==0 else selected)
+                msg=sender.send(arrival,payload,mode=args.people,detected=result['detected'],outside=result['outside'],stream_version=args.stream_version,source='mediapipe-mono')
+                frames+=1; misses+=not bool(selected); latencies.append((msg['t_send_ns']-arrival)/1e6)
+                people+=len(selected); outside+=result['outside']
+                for person in selected:
+                    for j in person['joints']: writer.writerow([msg['frame'],arrival,person['id'],j['name'],j['x'],j['y'],j['z'],j['conf']])
+                now=time.monotonic()
+                if now-last_report>=1:
+                    d=now-last_report
+                    logging.info('fps_a=%.1f fps_b=0.0 pair_rate=%.1f skew_ms_p95=0.0 latency_ms_p95=%.1f tracking_loss_pct=%.1f dropped_a=0 dropped_b=0 people=%.1f outside=%d id_switches=%d unmatched_a=0 unmatched_b=0 epipolar_median_px=n/a refused_pairs=0 cameras=1',
+                                 count/d,frames/d,float(np.percentile(latencies,95)) if latencies else 0,100*misses/max(1,frames),people/max(1,frames),outside,tracker.id_switches)
+                    stream.flush(); count=0; frames=0; misses=0; latencies=[]; people=0; outside=0; last_report=now
+        except KeyboardInterrupt: pass
+        finally:
+            stop.set(); sender.close(); stream.close()
+            if preview is not None: preview.close()
+            thread.join(timeout=2)
+    finally:
+        if cap.proc.poll() is None: cap.close()
 
 
 def run(args):
@@ -256,7 +341,8 @@ def run(args):
     if args.list_cameras:
         for d in all_devices: print(f"{d['name']}\t{d['id']}")
         return
-    if not args.cam_a or not args.cam_b: raise ValueError('--cam-a and --cam-b are required; run --list-cameras')
+    if not args.cam_a: raise ValueError('--cam-a is required (and --cam-b for two cameras); run --list-cameras')
+    if not args.cam_b: return run_mono(args,all_devices)
     da=select_camera(all_devices,args.cam_a); db=select_camera(all_devices,args.cam_b)
     if da['id']==db['id']: raise ValueError('two distinct cameras are required')
     marks=load_marks(args.marks)

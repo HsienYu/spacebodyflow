@@ -241,14 +241,19 @@ impl SensingSupervisor {
         target: &str,
         tracking: &TrackingSettings,
     ) -> Result<(), String> {
-        if a.is_empty() || b.is_empty() {
-            return Err("Select both cameras".into());
+        if a.is_empty() {
+            return Err("Select camera A (camera B is optional)".into());
         }
         if a == b {
             return Err("Camera A and B must be different".into());
         }
         let args = tracking.args()?;
-        let mut all = vec!["--cam-a", a, "--cam-b", b, "--target", target];
+        // Without camera B sensing runs one camera (depth from the floor).
+        let mut all = vec!["--cam-a", a];
+        if !b.is_empty() {
+            all.extend(["--cam-b", b]);
+        }
+        all.extend(["--target", target]);
         all.extend(args.iter().map(String::as_str));
         self.launch(&all, false)
     }
