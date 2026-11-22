@@ -685,3 +685,134 @@ impl ClickSession {
         preview_live && self.marks.validate().is_ok() && self.ready()
     }
 }
+/// Pass or fail for a solved calibration, with what to do next. At most 5 px per camera is
+/// usable, under 3 px is good; above that the stereo matcher refuses most pairings.
+pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
+    let side = |i: usize| if i == 0 { "A" } else { "B" };
+    let list = results
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            format!(
+                "Camera {} ({}) RMS {:.1} px",
+                side(i),
+                r.camera_name,
+                r.rms_px
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let failed: Vec<&CalibrationResult> = results
+        .iter()
+        .filter(|r| !(r.rms_px.is_finite() && r.rms_px <= 5.0))
+        .collect();
+    if results.len() != 2 {
+        return (
+            false,
+            format!(
+                "Calibration failed: expected 2 cameras, got {}",
+                results.len()
+            ),
+        );
+    }
+    if !failed.is_empty() {
+        let worst = failed
+            .iter()
+            .map(|r| r.worst_mark.to_string())
+            .collect::<Vec<_>>()
+            .join(" and ");
+        return (
+            false,
+            format!(
+                "Calibration failed: {list}. Each camera must be at most 5 px (under 3 px is good); \
+                 with this calibration tracking refuses people. Likely causes: wide-angle lens \
+                 distortion (do the lens step), the marks table not matching the tape, or a \
+                 misclicked or swapped mark (largest error at mark {worst}). Adjust the points or \
+                 the table and press Calibrate again."
+            ),
+        );
+    }
+    if results.iter().all(|r| r.rms_px < 3.0) {
+        (true, format!("Calibration good: {list}."))
+    } else {
+        (
+            true,
+            format!("Calibration usable: {list}. Under 3 px is good; adjust points to improve."),
+        )
+    }
+}
+
+/// Clicks from a `calibration-clicks-*.json` written by an earlier Calibrate, mapped to the
+/// selected cameras by uniqueID. Unclicked or hidden marks come back as pending.
+pub fn restore_clicks(
+    marks: &MarksTable,
+    json: &str,
+    ids: [&str; 2],
+) -> Result<(ClickSession, [[u32; 2]; 2]), String> {
+    if json.len() > 1_000_000 {
+        return Err("Saved clicks file is too large".into());
+    }
+    let v: serde_json::Value =
+        serde_json::from_str(json).map_err(|e| format!("Saved clicks unreadable: {e}"))?;
+    let cameras = v["cameras"]
+        .as_array()
+        .ok_or("Saved clicks have no cameras")?;
+    let mut session = ClickSession::new(marks.clone());
+    let mut sizes = [[0u32; 2]; 2];
+    for side in 0..2 {
+        let cam = cameras
+            .iter()
+            .find(|c| c["uniqueID"].as_str() == Some(ids[side]))
+            .ok_or("Saved clicks are for other cameras")?;
+        let size = cam["image_size"]
+            .as_array()
+            .ok_or("Saved clicks have no image size")?;
+        for k in 0..2 {
+            sizes[side][k] =
+                size.get(k)
+                    .and_then(|x| x.as_u64())
+                    .filter(|&x| (1..=8192).contains(&x))
+                    .ok_or("Saved clicks have an invalid image size")? as u32;
+        }
+        let clicks = cam["clicks"].as_array().ok_or("Saved clicks are missing")?;
+        if clicks.len() != marks.marks().len() {
+            return Err("Saved clicks were made for a different marks table".into());
+        }
+        for (i, c) in clicks.iter().enumerate() {
+            session.clicks[side][i] = if c.is_null() {
+                Click::Pending
+            } else {
+                let p = c
+                    .as_array()
+                    .filter(|p| p.len() == 2)
+                    .ok_or("Saved click is malformed")?;
+                let xy = [p[0].as_f64(), p[1].as_f64()];
+                match xy {
+                    [Some(x), Some(y)] if x.abs() <= 100_000.0 && y.abs() <= 100_000.0 => {
+                        Click::Point([x as f32, y as f32])
+                    }
+                    _ => return Err("Saved click is out of range".into()),
+                }
+            };
+        }
+    }
+    Ok((session, sizes))
+}
+
+/// The newest `calibration-clicks-<nanoseconds>.json` in `dir`.
+pub fn latest_clicks_file(dir: &Path) -> Option<std::path::PathBuf> {
+    fs::read_dir(dir)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_owned();
+            let stamp: u128 = name
+                .strip_prefix("calibration-clicks-")?
+                .strip_suffix(".json")?
+                .parse()
+                .ok()?;
+            Some((stamp, e.path()))
+        })
+        .max_by_key(|(stamp, _)| *stamp)
+        .map(|(_, p)| p)
+}
