@@ -18,7 +18,11 @@ git push origin main && git push mac main
 
 ## Setup
 
-To be written once the stack is chosen.
+Development on the Mac: `engine/run-app-mac.sh` builds and starts the app; `sensing/run-mac.sh` prepares its Python environment, camera helper and pose model on first use (needs Xcode Command Line Tools, Homebrew `python@3.11`, Rust and a network connection).
+
+### Another Mac (packaged copy)
+
+On the build Mac, from a clean checkout: `scripts/package-mac.sh`. It writes `dist/spacebodyflow-mac-<commit>.zip` (about 150 MB): the release app, the camera helper, the pose model, `sensing/marks.json`, and a standalone Python 3.11 with every sensing package, so the target Mac (Apple Silicon) needs no developer tools and no network. On the target: unzip, run `xattr -dr com.apple.quarantine <folder>` once (nothing is signed), double-click `spacebodyflow.command`, allow camera access for Terminal, then calibrate there (lens step and floor points; calibrations and lens models are not copied). `README.txt` in the package repeats these steps in English and zh_TW. Checked 2026-11-22: unpacked with only `/usr/bin:/bin` on the PATH, the cameras listed and the sensing suite passed with the bundled Python; the app and helper link system libraries only.
 
 ## Testing
 
