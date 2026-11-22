@@ -15,7 +15,8 @@ use sbf_app::{
     export_folder::{
         ExportFolderSettings, FolderPicker, folder_picker_command, resolve_export_dir,
     },
-    export_status, export_to_path, export_trail_to_path, input_space_label, key_action, list_takes,
+    export_status, export_to_path, export_trail_to_path, input_space_label, keep_start_inside,
+    key_action, list_takes,
     live_preview::{LivePreview, PREVIEW_ADDR},
     load_settings,
     multi::{TrackingMode, TrackingSettings, center_on_area, floor_hull, tracking_status},
@@ -1374,6 +1375,8 @@ struct App {
     tracking: TrackingSettings,
     tracked_count: usize,
     outside_count: u32,
+    /// Why the last Apply failed, shown in red beside the Apply button.
+    apply_error: Option<String>,
     camera: Camera,
     style: DotStyle,
     shuttle: Shuttle,
@@ -1474,6 +1477,7 @@ impl App {
             tracking,
             tracked_count: 0,
             outside_count: 0,
+            apply_error: None,
             camera: Camera::default(),
             style,
             shuttle: Shuttle::default(),
@@ -1611,13 +1615,22 @@ impl App {
         }
     }
     fn apply(&mut self) {
+        let moved = keep_start_inside(&mut self.draft);
         match self.state.apply_settings(self.draft.clone()) {
             Ok(n) => {
                 self.status = format!("Applied: {n} dots");
+                if let Some([x, z]) = moved {
+                    self.status +=
+                        &format!("; dancer start moved inside the volume to x {x:.2}, z {z:.2} m");
+                }
                 self.style = DotStyle::for_spacing(self.draft.spacing_m);
                 self.persist();
+                self.apply_error = None;
             }
-            Err(e) => self.status = e,
+            Err(e) => {
+                self.status = e.clone();
+                self.apply_error = Some(format!("Not applied: {e}"));
+            }
         }
     }
     fn open_take(&mut self, path: PathBuf) {
@@ -3384,6 +3397,17 @@ impl App {
                 ));
                 if ui.button("Apply volume").clicked() {
                     self.apply();
+                }
+                if self.draft.volume_size_m != self.state.engine.settings().volume_size_m
+                    || self.draft.spacing_m != self.state.engine.settings().spacing_m
+                {
+                    ui.colored_label(
+                        egui::Color32::YELLOW,
+                        "Changed; press Apply volume to use and save it",
+                    );
+                }
+                if let Some(e) = &self.apply_error {
+                    ui.colored_label(egui::Color32::from_rgb(255, 110, 100), e);
                 }
             },
         );

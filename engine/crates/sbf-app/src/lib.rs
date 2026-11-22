@@ -35,6 +35,21 @@ pub struct AppState {
     pub recording: bool,
     pub message: String,
 }
+/// Moves the dancer start to the middle of the volume floor when a volume change leaves it
+/// outside (the default start (3, 3) is outside any volume under 3 m). Returns the new start,
+/// or None when it was inside or the volume itself is invalid (validation then refuses it).
+pub fn keep_start_inside(s: &mut Settings) -> Option<[f32; 2]> {
+    let [w, _, d] = s.volume_size_m;
+    if !(w.is_finite() && d.is_finite() && w > 0.0 && d > 0.0) {
+        return None;
+    }
+    let [x, z] = s.initial_xz_m;
+    if (0.0..=w).contains(&x) && (0.0..=d).contains(&z) {
+        return None;
+    }
+    s.initial_xz_m = [w / 2.0, d / 2.0];
+    Some(s.initial_xz_m)
+}
 impl AppState {
     pub fn new(settings: Settings) -> Result<Self, String> {
         Ok(Self {
