@@ -816,3 +816,104 @@ pub fn latest_clicks_file(dir: &Path) -> Option<std::path::PathBuf> {
         .max_by_key(|(stamp, _)| *stamp)
         .map(|(_, p)| p)
 }
+/// Hex of the camera uniqueID, as sensing names the per-camera lens files.
+fn id_hex(id: &str) -> String {
+    let hex: String = id.bytes().map(|b| format!("{b:02x}")).collect();
+    hex.chars().take(200).collect()
+}
+pub fn lens_file(root: &Path, id: &str) -> PathBuf {
+    root.join("sensing/runs/lens")
+        .join(format!("{}.json", id_hex(id)))
+}
+pub fn lens_frames_dir(root: &Path, id: &str) -> PathBuf {
+    root.join("sensing/runs/lens-frames").join(id_hex(id))
+}
+/// Saves a frame at most every `interval`, up to `max` frames.
+pub struct CaptureTicker {
+    interval: Duration,
+    max: usize,
+    count: usize,
+    last: Option<std::time::Instant>,
+}
+impl CaptureTicker {
+    pub fn new(interval: Duration, max: usize) -> Self {
+        Self {
+            interval,
+            max,
+            count: 0,
+            last: None,
+        }
+    }
+    pub fn tick(&mut self, now: std::time::Instant) -> bool {
+        if self.full()
+            || self
+                .last
+                .is_some_and(|t| now.duration_since(t) < self.interval)
+        {
+            return false;
+        }
+        self.last = Some(now);
+        self.count += 1;
+        true
+    }
+    pub fn count(&self) -> usize {
+        self.count
+    }
+    pub fn full(&self) -> bool {
+        self.count >= self.max
+    }
+}
+pub fn save_frame_png(frame: &Frame, path: &Path) -> Result<(), String> {
+    if frame.rgba.len() != frame.width as usize * frame.height as usize * 4 {
+        return Err("frame has the wrong number of bytes".into());
+    }
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("Create {}: {e}", dir.display()))?;
+    }
+    let tmp = path.with_extension("png.tmp");
+    let file = fs::File::create(&tmp).map_err(|e| format!("Write {}: {e}", tmp.display()))?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), frame.width, frame.height);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.set_compression(png::Compression::Fast);
+    enc.write_header()
+        .and_then(|mut w| w.write_image_data(&frame.rgba))
+        .map_err(|e| format!("Write {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, path).map_err(|e| format!("Save {}: {e}", path.display()))
+}
+/// A measured lens, as sensing reports it.
+#[derive(Clone, Debug, Deserialize)]
+pub struct LensInfo {
+    pub rms_px: f32,
+    pub views: usize,
+    #[serde(default)]
+    pub frames: usize,
+    #[serde(default)]
+    pub coverage_pct: f32,
+}
+impl LensInfo {
+    pub fn summary(&self) -> String {
+        format!(
+            "RMS {:.2} px, board in {} of {} frames, coverage {:.0} %",
+            self.rms_px, self.views, self.frames, self.coverage_pct
+        )
+    }
+}
+/// The JSON line `--lens-from-frames` prints on success.
+pub fn parse_lens_output(stdout: &str) -> Result<LensInfo, String> {
+    stdout
+        .lines()
+        .rev()
+        .find_map(|l| serde_json::from_str::<LensInfo>(l.trim()).ok())
+        .filter(|i| i.rms_px.is_finite())
+        .ok_or_else(|| "Lens step printed no result".into())
+}
+pub fn load_lens_info(path: &Path) -> Result<Option<LensInfo>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(path).map_err(|e| format!("Read {}: {e}", path.display()))?;
+    serde_json::from_str::<LensInfo>(&text)
+        .map(Some)
+        .map_err(|e| format!("Lens file {} is unreadable: {e}", path.display()))
+}

@@ -67,7 +67,7 @@ def _estimate_focal(marks, pixels, size):
     return f if 20 <= fov <= 150 else None
 
 
-def calibrate(marks, clicks, image_size, fov_degrees=60., estimate_fov=True):
+def calibrate(marks, clicks, image_size, fov_degrees=60., estimate_fov=True, K=None, dist=None):
     m=_check_marks(marks)
     p=np.asarray(clicks,dtype=float)
     if p.shape != (len(m),2): raise ValueError('click count does not match marks file')
@@ -75,9 +75,20 @@ def calibrate(marks, clicks, image_size, fov_degrees=60., estimate_fov=True):
         raise ValueError('invalid or duplicate clicks')
     w,h=image_size
     if w<=0 or h<=0 or not 1<fov_degrees<179: raise ValueError('invalid image size or field of view')
-    f=_estimate_focal(m,p,image_size) if estimate_fov else None
-    if f is None: f=w/(2*math.tan(math.radians(fov_degrees)/2))
-    K=np.array([[f,0,w/2],[0,f,h/2],[0,0,1.]],float)
+    d=_distortion(dist)
+    if K is not None:
+        # A measured lens: work in the ideal pinhole image of that lens.
+        K=np.asarray(K,float)
+        if K.shape!=(3,3) or not np.isfinite(K).all() or K[0,0]<=0 or K[1,1]<=0: raise ValueError('invalid lens intrinsics')
+        raw=p; p=undistort_pixels(p,K,d); f=float(K[0,0]); estimate_fov=False
+        if not np.isfinite(p).all():
+            bad=[int(i) for i in np.flatnonzero(~np.isfinite(p).all(1))]
+            raise ValueError(f'clicks {bad} are outside the measured lens model; move those marks away from the image edge or redo the lens step')
+    else:
+        raw=p
+        f=_estimate_focal(m,p,image_size) if estimate_fov else None
+        if f is None: f=w/(2*math.tan(math.radians(fov_degrees)/2))
+        K=np.array([[f,0,w/2],[0,f,h/2],[0,0,1.]],float)
     # A non-planar point lets ITERATIVE constrain pose beyond the floor homography.
     if np.linalg.matrix_rank(m-m.mean(axis=0)) == 3:
         ok,rvec,tvec=cv2.solvePnP(m,p,K,None,flags=cv2.SOLVEPNP_EPNP)
@@ -87,15 +98,75 @@ def calibrate(marks, clicks, image_size, fov_degrees=60., estimate_fov=True):
         ok,rvec,tvec=cv2.solvePnP(m,p,K,None,flags=cv2.SOLVEPNP_ITERATIVE)
     if not ok: raise ValueError('camera pose estimation failed')
     R,_=cv2.Rodrigues(rvec)
-    predicted,_=cv2.projectPoints(m,rvec,tvec,K,None)
-    errors=np.linalg.norm(predicted.reshape(-1,2)-p,axis=1)
+    # Errors in the camera's own image, where the marks were clicked.
+    predicted,_=cv2.projectPoints(m,rvec,tvec,K,d if d.size else None)
+    errors=np.linalg.norm(predicted.reshape(-1,2)-raw,axis=1)
     return {'v':1,'image_size':[int(w),int(h)],'intrinsics':K.tolist(),
             'rotation':R.tolist(),'translation':tvec.reshape(3).tolist(),
             'reprojected_points_px':predicted.reshape(-1,2).tolist(),
             'reprojection_errors_px':errors.tolist(),
             'rms_px':float(np.sqrt(np.mean(errors**2))), 'worst_mark':int(np.argmax(errors)),
             'fov_used_degrees':float(math.degrees(2*math.atan(w/(2*f)))),
-            'fov_estimated':_estimate_focal(m,p,image_size) is not None if estimate_fov else False}
+            'fov_estimated':_estimate_focal(m,p,image_size) is not None if estimate_fov else False,
+            'distortion':d.tolist(),'lens':d.size>0}
+
+
+
+def _distortion(dist):
+    d=np.asarray([] if dist is None else dist,float).ravel()
+    if d.size not in (0,4,5,8,12,14) or not np.isfinite(d).all() or (np.abs(d)>1e3).any():
+        raise ValueError('invalid lens distortion coefficients')
+    return d
+
+
+def undistort_pixels(points, K, dist, tolerance_px=.5):
+    """Pixel positions as an ideal pinhole camera with the same K would see them.
+
+    Points the lens model cannot map back (beyond its valid radius OpenCV returns them
+    unchanged) come back as NaN, checked by distorting the result again."""
+    p=np.asarray(points,float).reshape(-1,2)
+    d=_distortion(dist)
+    if p.size==0 or d.size==0 or not d.any(): return p
+    K=np.asarray(K,float)
+    out=cv2.undistortPoints(p.reshape(-1,1,2),K,d,P=K,
+                            criteria=(cv2.TERM_CRITERIA_COUNT|cv2.TERM_CRITERIA_EPS,50,1e-6)).reshape(-1,2)
+    rays=np.column_stack(((out[:,0]-K[0,2])/K[0,0],(out[:,1]-K[1,2])/K[1,1],np.ones(len(out))))
+    back,_=cv2.projectPoints(rays,np.zeros(3),np.zeros(3),K,d)
+    bad=~np.isfinite(out).all(1) | (np.linalg.norm(back.reshape(-1,2)-p,axis=1)>tolerance_px)
+    out[bad]=np.nan
+    return out
+
+
+def find_board(image, pattern):
+    """Inner corners (N x 2 pixels, row-major) of a printed checkerboard, or None."""
+    gray=image if image.ndim==2 else cv2.cvtColor(image,cv2.COLOR_BGR2GRAY)
+    ok,corners=cv2.findChessboardCornersSB(gray,tuple(pattern),flags=cv2.CALIB_CB_NORMALIZE_IMAGE)
+    if not ok or corners is None or len(corners)!=pattern[0]*pattern[1]: return None
+    return corners.reshape(-1,2).astype(float)
+
+
+def calibrate_lens(views, pattern, image_size, min_views=10):
+    """Camera matrix and distortion (k1 k2 p1 p2 k3) from checkerboard corner views."""
+    cols,rows=pattern; n=cols*rows
+    w,h=image_size
+    if w<=0 or h<=0: raise ValueError('invalid image size')
+    if len(views)<min_views:
+        raise ValueError(f'board found in {len(views)} views; need at least {min_views}')
+    pts=[]
+    for v in views:
+        v=np.asarray(v,float)
+        if v.shape!=(n,2) or not np.isfinite(v).all(): raise ValueError('malformed board corners')
+        pts.append(v.reshape(-1,1,2).astype(np.float32))
+    obj=np.array([[x,y,0.] for y in range(rows) for x in range(cols)],np.float32)
+    rms,K,dist,_,_=cv2.calibrateCamera([obj]*len(pts),pts,(int(w),int(h)),None,None)
+    if not np.isfinite(rms) or not np.isfinite(K).all() or not np.isfinite(dist).all():
+        raise ValueError('lens calibration did not converge')
+    cells=set()
+    for v in pts:
+        for x,y in v.reshape(-1,2):
+            cells.add((min(7,int(8*x/w)),min(5,int(6*y/h))))
+    return {'v':1,'image_size':[int(w),int(h)],'intrinsics':K.tolist(),'distortion':dist.ravel().tolist(),
+            'rms_px':float(rms),'views':len(pts),'coverage_pct':round(100*len(cells)/48,1)}
 
 
 def load_calibration(path, device=None, image_size=None):
@@ -113,6 +184,8 @@ def load_calibration(path, device=None, image_size=None):
         assert len(d['reprojection_errors_px'])>=4
     except (KeyError,TypeError,AssertionError,ValueError) as exc:
         raise ValueError(f'malformed calibration file {path}: invalid geometry or metadata') from exc
+    try: d['distortion']=_distortion(d.get('distortion',[])).tolist()
+    except (TypeError,ValueError) as exc: raise ValueError(f'malformed calibration file {path}: invalid lens distortion') from exc
     if device and d['camera_id'] != device['id']: raise ValueError('calibration camera uniqueID differs from opened camera')
     if image_size and list(image_size)!=d['image_size']: raise ValueError('calibration image size differs from current camera; recalibrate')
     return d

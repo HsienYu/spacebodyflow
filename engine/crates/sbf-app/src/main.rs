@@ -5,8 +5,10 @@ use sbf_app::{
     Shuttle, TakeEntry, TrailMarkers, TrailOptions, TrailStyle, TransportAction, TransportKey,
     ViewGesture,
     calibration::{
-        CalibrationResult, Click, ClickSession, Frame, MarksTable, PreviewPhase, PreviewSession,
-        apply_preview_zoom, calibration_verdict, latest_clicks_file, parse_results, restore_clicks,
+        CalibrationResult, CaptureTicker, Click, ClickSession, Frame, LensInfo, MarksTable,
+        PreviewPhase, PreviewSession, apply_preview_zoom, calibration_verdict, latest_clicks_file,
+        lens_file, lens_frames_dir, load_lens_info, parse_lens_output, parse_results,
+        restore_clicks, save_frame_png,
     },
     center::{CenterPhase, CenterSampler},
     dancer_position_label, draw_view_controls,
@@ -170,6 +172,21 @@ struct CalibrationUi {
     status: String,
     /// Image sizes the restored clicks were made at, checked against the first live frames.
     restored_sizes: Option<[[u32; 2]; 2]>,
+    /// Checkerboard frames being saved from the previews (lens step).
+    lens_capture: Option<[CaptureTicker; 2]>,
+    lens_frames: [usize; 2],
+    lens: [Option<Result<LensInfo, String>>; 2],
+    lens_rx: Option<mpsc::Receiver<[Result<LensInfo, String>; 2]>>,
+}
+const LENS_MAX_FRAMES: usize = 80;
+fn count_frames(dir: &std::path::Path) -> usize {
+    fs::read_dir(dir)
+        .map(|r| {
+            r.filter_map(|e| e.ok())
+                .filter(|e| e.path().extension().is_some_and(|x| x == "png"))
+                .count()
+        })
+        .unwrap_or(0)
 }
 impl CalibrationUi {
     fn new(
@@ -186,6 +203,7 @@ impl CalibrationUi {
         let preview = PreviewSession::start_with_logs(root.clone(), log_dir, &ids[0], &ids[1])?;
         let mut ui = Self::with_data(root, ids, names, marks, Some(preview));
         ui.restore_last_clicks();
+        ui.refresh_lens();
         Ok(ui)
     }
     fn with_data(
@@ -212,7 +230,71 @@ impl CalibrationUi {
             solve_group: None,
             status: String::new(),
             restored_sizes: None,
+            lens_capture: None,
+            lens_frames: [0, 0],
+            lens: [None, None],
+            lens_rx: None,
         }
+    }
+    fn refresh_lens(&mut self) {
+        for side in 0..2 {
+            self.lens_frames[side] = count_frames(&lens_frames_dir(&self.root, &self.ids[side]));
+            self.lens[side] = load_lens_info(&lens_file(&self.root, &self.ids[side])).transpose();
+        }
+    }
+    fn toggle_lens_capture(&mut self) {
+        if self.lens_capture.take().is_some() {
+            self.status = "Stopped capturing board frames".into();
+        } else {
+            self.lens_capture = Some(std::array::from_fn(|_| {
+                CaptureTicker::new(Duration::from_millis(500), LENS_MAX_FRAMES)
+            }));
+            self.status = "Capturing: show the board to one camera at a time and move it slowly over the whole image".into();
+        }
+    }
+    fn delete_lens_frames(&mut self) {
+        for side in 0..2 {
+            let dir = lens_frames_dir(&self.root, &self.ids[side]);
+            if dir.is_dir() {
+                if let Err(e) = fs::remove_dir_all(&dir) {
+                    self.status = format!("Delete {}: {e}", dir.display());
+                }
+            }
+        }
+        self.refresh_lens();
+    }
+    fn compute_lens(&mut self) {
+        self.lens_capture = None;
+        let root = self.root.clone();
+        let ids = self.ids.clone();
+        let names = self.names.clone();
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let run = |side: usize| -> Result<LensInfo, String> {
+                let out = Command::new(root.join("sensing/run-mac.sh"))
+                    .arg("--lens-from-frames")
+                    .arg(lens_frames_dir(&root, &ids[side]))
+                    .args(["--cam-id", &ids[side], "--cam-name", &names[side]])
+                    .current_dir(&root)
+                    .output()
+                    .map_err(|e| format!("Lens step could not start: {e}"))?;
+                if out.status.success() {
+                    parse_lens_output(&String::from_utf8_lossy(&out.stdout))
+                } else {
+                    let err = String::from_utf8_lossy(&out.stderr);
+                    Err(err
+                        .lines()
+                        .rev()
+                        .find(|l| !l.trim().is_empty())
+                        .unwrap_or("Lens step failed")
+                        .trim_start_matches("Error: ")
+                        .to_owned())
+                }
+            };
+            let _ = tx.send([run(0), run(1)]);
+        });
+        self.lens_rx = Some(rx);
+        self.status = "Computing the lens for both cameras (up to a minute)…".into();
     }
     /// Bring back the clicks of the last Calibrate for these cameras, to adjust them.
     fn restore_last_clicks(&mut self) {
@@ -252,6 +334,34 @@ impl CalibrationUi {
         for side in 0..2 {
             if let Some(frame) = self.frames[side].take() {
                 self.sizes[side] = [frame.width, frame.height];
+                if let Some(tickers) = &mut self.lens_capture {
+                    if tickers[side].tick(Instant::now()) {
+                        let copy = Frame {
+                            width: frame.width,
+                            height: frame.height,
+                            rgba: frame.rgba.clone(),
+                        };
+                        let path = lens_frames_dir(&self.root, &self.ids[side]).join(format!(
+                            "{}.png",
+                            SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos()
+                        ));
+                        self.lens_frames[side] += 1;
+                        std::thread::spawn(move || {
+                            if let Err(e) = save_frame_png(&copy, &path) {
+                                eprintln!("lens frame: {e}");
+                            }
+                        });
+                    }
+                    if tickers.iter().all(|t| t.full()) {
+                        self.lens_capture = None;
+                        self.status = format!(
+                            "Captured {LENS_MAX_FRAMES} frames per camera: press Compute lens"
+                        );
+                    }
+                }
                 if let Some(sizes) = self.restored_sizes {
                     if sizes[side] != [frame.width, frame.height] {
                         self.restored_sizes = None;
@@ -274,6 +384,22 @@ impl CalibrationUi {
                         image,
                         egui::TextureOptions::LINEAR,
                     ));
+                }
+            }
+        }
+        if let Some(rx) = &self.lens_rx {
+            if let Ok(results) = rx.try_recv() {
+                self.lens_rx = None;
+                let ok = results.iter().all(|r| r.is_ok());
+                self.lens = results.map(Some);
+                self.status = if ok {
+                    "Lens measured for both cameras: press Calibrate again (your points are kept)"
+                        .into()
+                } else {
+                    "Lens step failed for a camera: see the red message".into()
+                };
+                if ok {
+                    self.result = None;
                 }
             }
         }
@@ -2275,6 +2401,73 @@ impl App {
             egui::Color32::from_rgb(120, 200, 255),
             egui::RichText::new(format!("Next: {next}")).strong(),
         );
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Lens:");
+            for side in 0..2 {
+                let cam = ["A", "B"][side];
+                match &screen.lens[side] {
+                    Some(Ok(info)) => {
+                        ui.colored_label(egui::Color32::GREEN, format!("{cam} {}", info.summary()));
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(255, 110, 100),
+                            format!("{cam} failed: {e}"),
+                        );
+                    }
+                    None => {
+                        ui.label(format!("{cam} not measured"));
+                    }
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            let capturing = screen.lens_capture.is_some();
+            if ui
+                .add_enabled(
+                    screen.lens_rx.is_none(),
+                    egui::Button::new(if capturing {
+                        "Stop capturing"
+                    } else {
+                        "Capture board frames"
+                    }),
+                )
+                .clicked()
+            {
+                screen.toggle_lens_capture();
+            }
+            ui.label(format!(
+                "frames A {} / B {}",
+                screen.lens_frames[0], screen.lens_frames[1]
+            ));
+            if ui
+                .add_enabled(
+                    !capturing
+                        && screen.lens_rx.is_none()
+                        && screen.lens_frames.iter().all(|&n| n > 0),
+                    egui::Button::new(if screen.lens_rx.is_some() {
+                        "Computing lens…"
+                    } else {
+                        "Compute lens"
+                    }),
+                )
+                .clicked()
+            {
+                screen.compute_lens();
+            }
+            if ui
+                .add_enabled(
+                    !capturing && screen.lens_rx.is_none(),
+                    egui::Button::new("Delete frames"),
+                )
+                .clicked()
+            {
+                screen.delete_lens_frames();
+            }
+        });
+        if screen.lens.iter().any(|l| !matches!(l, Some(Ok(_)))) {
+            ui.small("Wide-angle cameras: do the lens step first. Print sensing/checkerboard-9x6-A3.pdf at 100 % and glue it flat; press Capture board frames; show the board to camera A for about 30 s (move slowly over the whole image, tilted and near/far), then to camera B; Stop; Compute lens; then Calibrate.");
+        }
         ui.columns(2, |cols| {
             for side in 0..2 {
                 draw_calibration_preview(&mut cols[side], screen, side);

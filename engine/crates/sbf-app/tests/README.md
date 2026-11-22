@@ -24,3 +24,5 @@ An inline Rust unit test in `src/lib.rs` covers the private cancellation writer:
 `calibration_guide.rs` covers the calibration next-step line and when Calibrate is available (2026-11-22): live previews, mark 0 plus at least 4 clicked marks per camera, unclicked marks skipped and sent as null, the raised-mark hint, invalid marks. Full run: `results/calibration-guide-tests.txt`.
 
 `calibration_feedback.rs` covers the calibration verdict (fail above 5 px per camera, NaN never passes), restoring the last clicks per camera uniqueID (other cameras, other mark counts, out-of-range and oversized files refused), finding the newest clicks file, and the tracking warning from the sensing log (all pairs refused, people outside the area, newest line only). Full run: `results/calibration-feedback-tests.txt`.
+
+`lens_capture.rs` covers the lens step in the app: lens file and frame folder named by the hex of the camera uniqueID (as sensing does; hostile ids stay inside the folder), the capture ticker (interval and cap), saving preview frames as PNG, and parsing the lens result and file. Full run: `results/lens-tests.txt`.
