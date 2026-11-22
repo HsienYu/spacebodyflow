@@ -16,6 +16,7 @@ use sbf_app::{
         ExportFolderSettings, FolderPicker, folder_picker_command, resolve_export_dir,
     },
     export_status, export_to_path, export_trail_to_path, input_space_label, key_action, list_takes,
+    live_preview::{LivePreview, PREVIEW_ADDR},
     load_settings,
     multi::{TrackingMode, TrackingSettings, floor_hull, tracking_status},
     packet_age_label, range_key_action, save_settings,
@@ -1217,6 +1218,26 @@ fn screenshots_e8(dir: PathBuf) -> Result<(), String> {
         }
         screenshot_app(&mut renderer, &mut app, &dir.join(name), expand)?;
     }
+    // Live camera preview: a packet made by sensing's encode_preview, sent to the app as both cameras.
+    let mut state = AppState::new(settings.clone())?;
+    state.engine.step_synthetic_count(1.2, 1)?;
+    let mut app = App::new(state, storage.clone());
+    app.live_preview = Some(LivePreview::bind("127.0.0.1:0")?);
+    let addr = app.live_preview.as_ref().unwrap().local_addr();
+    let packet = include_bytes!("../tests/fixtures/preview-packet.bin");
+    let tx = std::net::UdpSocket::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    for side in [0u8, 1] {
+        let mut p = packet.to_vec();
+        p[5] = side;
+        tx.send_to(&p, addr).map_err(|e| e.to_string())?;
+    }
+    std::thread::sleep(Duration::from_millis(300));
+    screenshot_app(
+        &mut renderer,
+        &mut app,
+        &dir.join("live-preview.png"),
+        "Display",
+    )?;
     Ok(())
 }
 fn metric_option(
@@ -1283,6 +1304,9 @@ struct App {
     selected_take: String,
     recording_start_step: usize,
     show_dancer: bool,
+    show_camera_preview: bool,
+    live_preview: Option<LivePreview>,
+    live_textures: [Option<egui::TextureHandle>; 2],
     screenshot_area: Option<Vec<[f32; 3]>>,
     tracking: TrackingSettings,
     tracked_count: usize,
@@ -1380,6 +1404,9 @@ impl App {
             last_stats_packets: 0,
             synthetic: true,
             show_dancer: true,
+            show_camera_preview: true,
+            live_preview: LivePreview::bind(PREVIEW_ADDR).ok(),
+            live_textures: [None, None],
             screenshot_area: None,
             tracking,
             tracked_count: 0,
@@ -2278,8 +2305,74 @@ impl App {
             self.export_destination.user_typed(&shown);
         }
     }
+    /// Live camera thumbnails from sensing in the top-right corner of the view.
+    fn draw_live_preview(&mut self, ui: &egui::Ui, view: egui::Rect) {
+        let Some(preview) = &self.live_preview else {
+            return;
+        };
+        for side in 0..2 {
+            if let Some(frame) = preview.take(side) {
+                let image = egui::ColorImage::from_rgba_unmultiplied(
+                    [frame.width as usize, frame.height as usize],
+                    &frame.rgba,
+                );
+                match &mut self.live_textures[side] {
+                    Some(t) => t.set(image, egui::TextureOptions::LINEAR),
+                    slot => {
+                        *slot = Some(ui.ctx().load_texture(
+                            format!("live-preview-{side}"),
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ))
+                    }
+                }
+            }
+        }
+        if !self.show_camera_preview {
+            return;
+        }
+        let width = (view.width() * 0.28).clamp(160.0, 480.0);
+        let mut top = view.top() + 44.0;
+        for side in 0..2 {
+            let fresh = preview
+                .age(side)
+                .is_some_and(|a| a < Duration::from_secs(2));
+            let Some(texture) = self.live_textures[side].as_ref().filter(|_| fresh) else {
+                continue;
+            };
+            let size = texture.size_vec2();
+            let height = width * size.y / size.x.max(1.0);
+            let rect = egui::Rect::from_min_size(
+                egui::pos2(view.right() - width - 12.0, top),
+                egui::vec2(width, height),
+            );
+            let painter = ui.painter();
+            painter.image(
+                texture.id(),
+                rect,
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            painter.rect_stroke(
+                rect,
+                2.0,
+                egui::Stroke::new(1.0, egui::Color32::from_gray(160)),
+                egui::StrokeKind::Outside,
+            );
+            painter.text(
+                rect.left_top() + egui::vec2(6.0, 4.0),
+                egui::Align2::LEFT_TOP,
+                ["Camera A", "Camera B"][side],
+                egui::FontId::proportional(14.0),
+                egui::Color32::WHITE,
+            );
+            top += height + 8.0;
+        }
+        ui.ctx().request_repaint();
+    }
     fn view_with_center_overlay(&mut self, ui: &mut egui::Ui, now: Instant) {
         let view = draw_view_controls(ui, &mut self.camera);
+        self.draw_live_preview(ui, view);
         let mode = view_mode_label(self.state.timeline.as_ref(), &self.selected_take);
         ui.painter().text(
             view.left_top() + egui::vec2(12.0, 12.0),
@@ -3340,6 +3433,10 @@ impl App {
             expand == Some("all") || expand == Some("Display"),
             |ui| {
                 ui.checkbox(&mut self.show_dancer, "Show dancer");
+                ui.checkbox(&mut self.show_camera_preview, "Camera preview")
+                    .on_hover_text(
+                        "Live camera images with the detected skeleton, while the cameras run",
+                    );
                 if ui
                     .checkbox(&mut self.tracking.show_area, "Tracking area")
                     .changed()

@@ -2,6 +2,7 @@
 import json
 import math
 import socket
+import struct
 import time
 from collections import deque
 from pathlib import Path
@@ -628,4 +629,56 @@ class PoseSender:
         self.socket.sendto(json.dumps(msg,separators=(',',':')).encode(),self.target)
         self.frame+=1
         return msg
+    def close(self): self.socket.close()
+
+
+PREVIEW_MAGIC=b'SBFP'
+PREVIEW_HEADER=struct.Struct('<4sBBIHH')  # magic, version 1, side, frame, width, height; JPEG follows
+PREVIEW_MAX_BYTES=60_000
+BONES=[('left_shoulder','right_shoulder'),('left_hip','right_hip'),('left_shoulder','left_hip'),('right_shoulder','right_hip'),
+       ('left_shoulder','left_elbow'),('left_elbow','left_wrist'),('right_shoulder','right_elbow'),('right_elbow','right_wrist'),
+       ('left_hip','left_knee'),('left_knee','left_ankle'),('right_hip','right_knee'),('right_knee','right_ankle'),('nose','neck')]
+PERSON_COLORS=[(60,230,90),(255,170,40),(80,170,255),(240,90,200)]
+
+
+def encode_preview(frame_rgb, poses_px, side, frame_no, width=480):
+    """A small JPEG of one camera frame with the detected skeletons, as one UDP datagram."""
+    if side not in (0,1): raise ValueError('preview side must be 0 or 1')
+    if frame_rgb.ndim!=3 or frame_rgb.shape[2]!=3: raise ValueError('preview needs an RGB frame')
+    h0,w0=frame_rgb.shape[:2]
+    scale=width/w0; height=max(1,round(h0*scale))
+    small=cv2.resize(frame_rgb,(width,height),interpolation=cv2.INTER_AREA)
+    bgr=cv2.cvtColor(small,cv2.COLOR_RGB2BGR)
+    for n,pose in enumerate(poses_px):
+        color=PERSON_COLORS[n%len(PERSON_COLORS)][::-1]
+        pts={}
+        for name,(xy,conf) in pose.items():
+            x,y=xy
+            if conf<.3 or not (math.isfinite(x) and math.isfinite(y)) or not (-w0<=x<=2*w0 and -h0<=y<=2*h0): continue
+            pts[name]=(int(round(x*scale)),int(round(y*scale)))
+        for a,b in BONES:
+            if a in pts and b in pts: cv2.line(bgr,pts[a],pts[b],color,2,cv2.LINE_AA)
+        for p in pts.values(): cv2.circle(bgr,p,3,color,-1,cv2.LINE_AA)
+    for quality in (70,50,35,20):
+        ok,jpeg=cv2.imencode('.jpg',bgr,[cv2.IMWRITE_JPEG_QUALITY,quality])
+        if ok and PREVIEW_HEADER.size+len(jpeg)<=PREVIEW_MAX_BYTES:
+            return PREVIEW_HEADER.pack(PREVIEW_MAGIC,1,side,frame_no&0xffffffff,width,height)+jpeg.tobytes()
+    return None
+
+
+class PreviewSender:
+    """Sends at most one preview per camera every `interval_s`; never blocks tracking."""
+    def __init__(self, target, interval_s=.1, clock=time.monotonic):
+        self.target=target; self.interval_s=interval_s; self.clock=clock
+        self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); self.socket.setblocking(False)
+        self.last=[None,None]; self.frames=[0,0]
+    def maybe_send(self, side, frame_rgb, poses_px):
+        now=self.clock()
+        if self.last[side] is not None and now-self.last[side]<self.interval_s: return False
+        self.last[side]=now; self.frames[side]+=1
+        packet=encode_preview(frame_rgb,poses_px,side,self.frames[side])
+        if packet is None: return False
+        try: self.socket.sendto(packet,self.target)
+        except OSError: return False
+        return True
     def close(self): self.socket.close()
