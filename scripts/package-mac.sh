@@ -15,6 +15,8 @@ if [[ -n "$(git -C "$root" status --porcelain --untracked-files=no)" ]]; then
   echo 'Tracked files have uncommitted changes; commit them so the package matches a commit' >&2; exit 2
 fi
 commit="$(git -C "$root" rev-parse --short HEAD)"
+# MediaPipe 0.10.32's own library needs macOS 15.5; nothing else may need more.
+max_floor=15.5
 name="spacebodyflow-mac-$commit"
 dist="$root/dist"
 stage="$dist/$name"
@@ -26,7 +28,7 @@ cargo build --release --quiet --manifest-path "$root/engine/Cargo.toml" -p sbf-a
 cp "$root/engine/target/release/sbf-app" "$stage/bin/sbf-app"
 
 echo "== camera helper and pose model"
-swiftc -O "$root/sensing/CameraCapture.swift" -o "$stage/sensing/camera-capture"
+swiftc -O -target arm64-apple-macos14.0 "$root/sensing/CameraCapture.swift" -o "$stage/sensing/camera-capture"
 "$root/sensing/get_model.sh" >/dev/null
 cp "$root/sensing/pose_landmarker_full.task" "$stage/sensing/"
 for f in core.py main.py analyze.py run-mac.sh get_model.sh requirements.txt marks-example.json \
@@ -85,6 +87,19 @@ echo "== check the package on its own"
 env -i HOME="$HOME" PATH=/usr/bin:/bin "$stage/python/bin/python3.11" -c \
   "import sys; sys.path.insert(0,'$stage/sensing'); import cv2, mediapipe, numpy, main; print('python', sys.version.split()[0], 'cv2', cv2.__version__, 'mediapipe', mediapipe.__version__)"
 shasum -a 256 "$stage/sensing/pose_landmarker_full.task" | grep -q 4eaa5eb7a98365221087693fcc286334cf0858e2eb6e15b506aa4a7ecdcec4ad
+
+echo "== oldest macOS that can run every binary"
+# The build Mac's own version leaks into binaries built without a target (the helper once
+# needed macOS 27.2 and aborted on an older Mac); the floor is the newest minimum found.
+floor="$(find "$stage" -type f \( -name '*.so' -o -name '*.dylib' -o -perm -u+x \) -print0 \
+  | xargs -0 file | grep 'Mach-O' | cut -d: -f1 \
+  | while read -r f; do otool -l "$f" | awk '/LC_BUILD_VERSION/{b=1} b&&/minos/{print $2; exit}'; done \
+  | sort -t. -k1,1n -k2,2n | tail -1)"
+if [[ "$(printf '%s\n%s\n' "$floor" "$max_floor" | sort -t. -k1,1n -k2,2n | tail -1)" != "$max_floor" ]]; then
+  echo "A packaged binary needs macOS $floor, newer than the allowed $max_floor" >&2; exit 1
+fi
+sed -i '' "s/^spacebodyflow $commit (Apple Silicon, /spacebodyflow $commit (Apple Silicon, macOS $floor or newer, /" "$stage/README.txt"
+echo "macOS $floor or newer"
 
 echo "== zip"
 (cd "$dist" && ditto -c -k --keepParent "$name" "$name.zip")
