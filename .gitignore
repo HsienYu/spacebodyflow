@@ -14,3 +14,5 @@ sensing/.venv/
 sensing/pose_landmarker_full.task
 sensing/camera-capture
 tests/sensing/results/
+
+dist/
