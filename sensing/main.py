@@ -18,7 +18,7 @@ import time
 import cv2
 import numpy as np
 
-from core import NAMES, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
+from core import NAMES, PreviewSender, TrackingArea, MultiPersonTracker, Pairer, PoseSender, calibrate, calibrate_lens, find_board, load_calibration, load_marks, select_camera, undistort_pixels
 
 HERE=Path(__file__).resolve().parent
 
@@ -224,7 +224,7 @@ def landmarks(result,size,undistort=None):
     return poses
 
 
-def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None):
+def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undistort=None,preview=None):
     try:
         import mediapipe as mp
         from mediapipe.tasks import python
@@ -239,6 +239,7 @@ def worker(side,capture,first_frame,size,output,errors,stop,model,num_poses,undi
                 stamp=max(last_ms+1,arrival//1_000_000); last_ms=stamp
                 found=detector.detect_for_video(image,stamp)
                 output.put((side,(arrival,landmarks(found,size,undistort))))
+                if preview is not None: preview.maybe_send(0 if side=='a' else 1,frame,landmarks(found,size))
     except Exception as exc:
         errors.put((side,str(exc))); stop.set()
 
@@ -287,12 +288,16 @@ def run(args):
         stream=open(run_dir/'joints.csv','w',newline='',encoding='utf-8')
         writer=csv.writer(stream); writer.writerow(['frame','t_capture_ns','id','name','x','y','z','conf'])
         q=queue.Queue(maxsize=8); errors=queue.Queue(); stop=threading.Event()
+        preview=None
+        if not args.no_preview:
+            phost,pport=args.preview_target.rsplit(':',1)
+            preview=PreviewSender((phost,int(pport)))
         threads=[]
         num_poses=3 if args.people=='single' else args.max_people+2
         for side,cap in zip('ab',captures):
             size=(cap.first[1].shape[1],cap.first[1].shape[0])
             cal=cals[0 if side=='a' else 1]
-            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion'])),daemon=True)
+            thread=threading.Thread(target=worker,args=(side,cap,cap.first,size,q,errors,stop,HERE/'pose_landmarker_full.task',num_poses,undistorter(cal['intrinsics'],cal['distortion']),preview),daemon=True)
             thread.start(); threads.append(thread)
         tracker=MultiPersonTracker(np.asarray(cals[0]['intrinsics']),
                                   (np.asarray(cals[0]['rotation']),np.asarray(cals[0]['translation'])),
@@ -334,6 +339,7 @@ def run(args):
         except KeyboardInterrupt: pass
         finally:
             stop.set(); sender.close(); stream.close()
+            if preview is not None: preview.close()
             for cap in captures: cap.close()
             for thread in threads: thread.join(timeout=2)
     finally:
@@ -366,6 +372,8 @@ def main():
     parser.add_argument('--fov',type=float,default=60.)
     parser.add_argument('--pair-ms',type=float,default=17.,help='maximum arrival-time difference, half of a 30 fps frame period')
     parser.add_argument('--target',default='127.0.0.1:9600')
+    parser.add_argument('--preview-target',default='127.0.0.1:9610',help='UDP target for small camera previews with the skeleton')
+    parser.add_argument('--no-preview',action='store_true')
     parser.add_argument('--people',choices=('single','multi'),default='single')
     parser.add_argument('--max-people',type=max_people,default=4)
     parser.add_argument('--area-margin',type=area_margin,default=0.)

@@ -30,3 +30,7 @@ Run `sensing/.venv/bin/python -m pytest tests/sensing -q` for synthetic tests. F
 ## Lens step (wide-angle cameras)
 
 `./sensing/run-mac.sh --lens-from-frames DIR --cam-id ID --cam-name NAME [--pattern 9x6]` finds the printed checkerboard (`checkerboard-9x6-A3.pdf`, 9 x 6 inner corners) in the frames saved by the app, solves the camera matrix and k1 k2 p1 p2 k3, and writes `runs/lens/<hex of the uniqueID>.json`. At least 10 frames with the board and an RMS of at most 2 px are required. Floor calibration and live landmarks are undistorted with it; pixels the lens model cannot map back are dropped or refused. Manual check: `tests/manual/lens-calibration.md`.
+
+## Live preview
+
+While tracking, sensing sends each camera's frame, downscaled to 480 px wide with the detected skeletons drawn, as one JPEG UDP datagram at most 10 times a second per camera to `--preview-target` (default `127.0.0.1:9610`; `--no-preview` turns it off). Packet: `SBFP`, version 1, side (0 = A, 1 = B), frame u32, width u16, height u16 (little endian), then the JPEG. The app shows them in the top-right of the main view (Display > Camera preview).

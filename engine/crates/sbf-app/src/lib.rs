@@ -24,6 +24,7 @@ use std::{
 pub mod calibration;
 pub mod center;
 pub mod export_folder;
+pub mod live_preview;
 pub mod multi;
 pub mod sensing;
 pub mod storage;
