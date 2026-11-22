@@ -165,6 +165,10 @@ struct CalibrationUi {
     textures: [Option<egui::TextureHandle>; 2],
     sizes: [[u32; 2]; 2],
     zoom: [f32; 2],
+    /// Whether the marks table was open last frame (the images give it room).
+    marks_open: bool,
+    /// Screenshots only: show the lens and marks sections open.
+    open_sections: bool,
     dragging: [Option<usize>; 2],
     result: Option<Vec<CalibrationResult>>,
     solve_rx: Option<mpsc::Receiver<Result<Vec<CalibrationResult>, String>>>,
@@ -227,6 +231,8 @@ impl CalibrationUi {
             textures: [None, None],
             sizes: [[1280, 720]; 2],
             zoom: [1.0; 2],
+            marks_open: false,
+            open_sections: false,
             dragging: [None, None],
             result: None,
             solve_rx: None,
@@ -973,6 +979,17 @@ fn screenshots_e4(dir: PathBuf) -> Result<(), String> {
         &mut renderer,
         &mut solved,
         &dir.join("calibration-selected-zoom.png"),
+        "Display",
+    )?;
+    if let Some(calibration) = &mut solved.calibration {
+        calibration.selected = None;
+        calibration.zoom[0] = 1.0;
+        calibration.open_sections = true;
+    }
+    screenshot_app(
+        &mut renderer,
+        &mut solved,
+        &dir.join("calibration-sections-open.png"),
         "Display",
     )?;
     let mut countdown = App::new(AppState::new(settings.clone())?, screenshot_storage.clone());
@@ -2473,45 +2490,17 @@ impl App {
         let volume = self.state.engine.settings().volume_size_m;
         let screen = self.calibration.as_mut().unwrap();
         let n = screen.cameras();
+        let live = screen
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.phase() == PreviewPhase::Live);
+        // Row 1: the actions that move the calibration forward, and the tolerance.
         ui.horizontal(|ui| {
             ui.heading("Camera calibration");
             if ui.button("Back").clicked() {
                 close = true;
             }
-            if ui.button("Save marks").clicked() {
-                match screen
-                    .clicks
-                    .marks
-                    .save(&screen.root.join("sensing/marks.json"))
-                {
-                    Ok(()) => screen.status = "Marks saved".into(),
-                    Err(e) => screen.status = e,
-                }
-            }
-            if ui.button("Add mark").clicked() {
-                screen.clicks.marks.add([0.0, 0.0, 0.0]);
-                screen.reset_clicks();
-            }
-            if ui
-                .button(format!(
-                    "Marks from volume ({:.2} x {:.2} m)",
-                    volume[0], volume[2]
-                ))
-                .on_hover_text("Replace the table with the 4 floor corners and 4 edge midpoints of the volume. Tape the floor at these positions.")
-                .clicked()
-            {
-                match MarksTable::from_volume(volume) {
-                    Ok(marks) => {
-                        screen.clicks.marks = marks;
-                        screen.reset_clicks();
-                        screen.status = format!(
-                            "Marks set from the volume floor {:.2} x {:.2} m; press Save marks to keep them",
-                            volume[0], volume[2]
-                        );
-                    }
-                    Err(e) => screen.status = e,
-                }
-            }
+            ui.separator();
             if ui
                 .add_enabled(
                     screen.clicks.can_calibrate(
@@ -2537,8 +2526,7 @@ impl App {
             {
                 close = true;
             }
-        });
-        ui.horizontal(|ui| {
+            ui.separator();
             let before = self.tracking.tolerance_px;
             tolerance_combo(ui, "tolerance-calibration", &mut self.tracking.tolerance_px);
             if self.tracking.tolerance_px != before {
@@ -2547,215 +2535,260 @@ impl App {
                 }
             }
         });
-        ui.label("The running sensing source was stopped. Keep both cameras fixed while clicking the measured marks.");
-        if !screen.status.is_empty() {
-            ui.label(&screen.status);
-        }
-        if let Some(preview) = &screen.preview {
-            ui.label(format!(
-                "Previews: {:?} — {}",
-                preview.phase(),
-                preview.message()
-            ));
-        }
+        // Row 2: what to do next, in one line; a failure in its own red box.
+        let mut failure = None;
         let next = if screen.solve_rx.is_some() {
             "Calibrating… keep the cameras still.".to_string()
         } else if let Some(results) = &screen.result {
             let (ok, verdict) = calibration_verdict(results, self.tracking.tolerance_px);
             if ok {
-                format!(
-                    "{verdict} Saved for both cameras: press Accept, then Start the cameras to test."
-                )
+                format!("{verdict} Saved: press Accept, then Start the cameras to test.")
             } else {
-                ui.colored_label(
-                    egui::Color32::from_rgb(255, 110, 100),
-                    egui::RichText::new(format!("FAILED: {verdict}")).strong(),
-                );
+                failure = Some(verdict);
                 "Fix the points or the marks table, then press Calibrate again.".to_string()
             }
         } else {
-            screen.clicks.next_step(
-                screen
-                    .preview
-                    .as_ref()
-                    .is_some_and(|p| p.phase() == PreviewPhase::Live),
-            )
+            screen.clicks.next_step(live)
         };
         ui.colored_label(
             egui::Color32::from_rgb(120, 200, 255),
             egui::RichText::new(format!("Next: {next}")).strong(),
         );
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Lens:");
-            for side in 0..n {
+        if let Some(verdict) = failure {
+            egui::Frame::new()
+                .stroke(egui::Stroke::new(
+                    1.0,
+                    egui::Color32::from_rgb(255, 110, 100),
+                ))
+                .inner_margin(6.0)
+                .corner_radius(4.0)
+                .show(ui, |ui| {
+                    ui.colored_label(
+                        egui::Color32::from_rgb(255, 110, 100),
+                        egui::RichText::new(format!("FAILED: {verdict}")).strong(),
+                    );
+                });
+        }
+        // Row 3: status in one small grey line; the full preview message on hover.
+        let mut status = vec![screen.status.clone()];
+        if let Some(preview) = &screen.preview {
+            status.push(format!("previews {:?}", preview.phase()));
+        }
+        status.retain(|s| !s.is_empty());
+        ui.label(egui::RichText::new(status.join(" · ")).small().weak())
+            .on_hover_text(format!(
+                "The running sensing source was stopped. Keep the cameras fixed while clicking the measured marks.{}",
+                screen
+                    .preview
+                    .as_ref()
+                    .map(|p| format!("\nPreviews: {}", p.message()))
+                    .unwrap_or_default()
+            ));
+        // Lens step, folded away once every camera has one.
+        let lens_done = screen.lens[..n].iter().all(|l| matches!(l, Some(Ok(_))));
+        let lens_summary = (0..n)
+            .map(|side| {
                 let cam = ["A", "B"][side];
                 match &screen.lens[side] {
-                    Some(Ok(info)) => {
-                        ui.colored_label(egui::Color32::GREEN, format!("{cam} {}", info.summary()));
-                    }
-                    Some(Err(e)) => {
+                    Some(Ok(info)) => format!("{cam} {}", info.summary()),
+                    Some(Err(_)) => format!("{cam} failed"),
+                    None => format!("{cam} not measured"),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        egui::CollapsingHeader::new(format!("Lens step (wide-angle cameras): {lens_summary}"))
+            .id_salt("calibration-lens")
+            .default_open(false)
+            .open(screen.open_sections.then_some(true))
+            .show(ui, |ui| {
+                for side in 0..n {
+                    if let Some(Err(e)) = &screen.lens[side] {
                         ui.colored_label(
                             egui::Color32::from_rgb(255, 110, 100),
-                            format!("{cam} failed: {e}"),
+                            format!("{} failed: {e}", ["A", "B"][side]),
                         );
                     }
-                    None => {
-                        ui.label(format!("{cam} not measured"));
-                    }
                 }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            let capturing = screen.lens_capture.is_some();
-            if ui
-                .add_enabled(
-                    screen.lens_rx.is_none(),
-                    egui::Button::new(if capturing {
-                        "Stop capturing"
+                ui.horizontal_wrapped(|ui| {
+                    let capturing = screen.lens_capture.is_some();
+                    if ui
+                        .add_enabled(
+                            screen.lens_rx.is_none(),
+                            egui::Button::new(if capturing {
+                                "Stop capturing"
+                            } else {
+                                "Capture board frames"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        screen.toggle_lens_capture();
+                    }
+                    ui.label(if n == 2 {
+                        format!(
+                            "frames A {} / B {}",
+                            screen.lens_frames[0], screen.lens_frames[1]
+                        )
                     } else {
-                        "Capture board frames"
-                    }),
-                )
-                .clicked()
-            {
-                screen.toggle_lens_capture();
-            }
-            ui.label(if n == 2 {
-                format!(
-                    "frames A {} / B {}",
-                    screen.lens_frames[0], screen.lens_frames[1]
-                )
-            } else {
-                format!("frames A {}", screen.lens_frames[0])
+                        format!("frames A {}", screen.lens_frames[0])
+                    });
+                    if ui
+                        .add_enabled(
+                            !capturing
+                                && screen.lens_rx.is_none()
+                                && screen.lens_frames[..n].iter().all(|&f| f > 0),
+                            egui::Button::new(if screen.lens_rx.is_some() {
+                                "Computing lens…"
+                            } else {
+                                "Compute lens"
+                            }),
+                        )
+                        .clicked()
+                    {
+                        screen.compute_lens();
+                    }
+                    if ui
+                        .add_enabled(
+                            !capturing && screen.lens_rx.is_none(),
+                            egui::Button::new("Delete frames"),
+                        )
+                        .clicked()
+                    {
+                        screen.delete_lens_frames();
+                    }
+                });
+                if !lens_done {
+                    ui.small("Print sensing/checkerboard-9x6-A3.pdf at 100 % and glue it flat; press Capture board frames; show the board to camera A for about 30 s (move slowly over the whole image, tilted and near/far), then to camera B; Stop; Compute lens; then click the marks and Calibrate.");
+                }
             });
-            if ui
-                .add_enabled(
-                    !capturing
-                        && screen.lens_rx.is_none()
-                        && screen.lens_frames[..n].iter().all(|&f| f > 0),
-                    egui::Button::new(if screen.lens_rx.is_some() {
-                        "Computing lens…"
-                    } else {
-                        "Compute lens"
-                    }),
-                )
-                .clicked()
-            {
-                screen.compute_lens();
-            }
-            if ui
-                .add_enabled(
-                    !capturing && screen.lens_rx.is_none(),
-                    egui::Button::new("Delete frames"),
-                )
-                .clicked()
-            {
-                screen.delete_lens_frames();
-            }
-        });
-        if screen.lens[..n].iter().any(|l| !matches!(l, Some(Ok(_)))) {
-            ui.small("Wide-angle cameras: do the lens step first. Print sensing/checkerboard-9x6-A3.pdf at 100 % and glue it flat; press Capture board frames; show the board to camera A for about 30 s (move slowly over the whole image, tilted and near/far), then to camera B; Stop; Compute lens; then Calibrate.");
-        }
+        // The camera images take the remaining height above the folded marks table.
+        let reserve = if screen.marks_open || screen.open_sections {
+            260.0
+        } else {
+            40.0
+        };
+        let image_height = (ui.available_height() - reserve - 70.0).max(200.0);
         ui.columns(n, |cols| {
             for side in 0..n {
-                draw_calibration_preview(&mut cols[side], screen, side);
+                draw_calibration_preview(&mut cols[side], screen, side, image_height);
             }
         });
-        ui.separator();
-        ui.label("Floor marks in metres (mark 0 is the origin). Editing marks clears clicks.");
-        let mut edit: Option<(usize, [f32; 3])> = None;
-        let mut action: Option<(usize, i32)> = None;
-        let visible_marks = screen.clicks.marks.marks().to_vec();
-        egui::ScrollArea::vertical()
-            .max_height(180.0)
-            .show(ui, |ui| {
-                for (i, p) in visible_marks.iter().copied().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.label(format!("{i}:"));
-                        let mut next = p;
-                        for axis in 0..3 {
-                            ui.add(
-                                egui::DragValue::new(&mut next[axis])
-                                    .speed(0.01)
-                                    .prefix(["x ", "y ", "z "][axis])
-                                    .suffix(" m"),
-                            );
+        let header = egui::CollapsingHeader::new(format!(
+            "Marks table: {} marks in metres (mark 0 is the origin)",
+            screen.clicks.marks.marks().len()
+        ))
+        .id_salt("calibration-marks-table")
+        .default_open(false)
+        .open(screen.open_sections.then_some(true))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                    if ui.button("Save marks").clicked() {
+                        match screen
+                            .clicks
+                            .marks
+                            .save(&screen.root.join("sensing/marks.json"))
+                        {
+                            Ok(()) => screen.status = "Marks saved".into(),
+                            Err(e) => screen.status = e,
                         }
-                        if next != p {
-                            edit = Some((i, next));
+                    }
+                    if ui.button("Add mark").clicked() {
+                        screen.clicks.marks.add([0.0, 0.0, 0.0]);
+                        screen.reset_clicks();
+                    }
+                    if ui
+                        .button(format!(
+                            "Marks from volume ({:.2} x {:.2} m)",
+                            volume[0], volume[2]
+                        ))
+                        .on_hover_text("Replace the table with the 4 floor corners and 4 edge midpoints of the volume. Tape the floor at these positions.")
+                        .clicked()
+                    {
+                        match MarksTable::from_volume(volume) {
+                            Ok(marks) => {
+                                screen.clicks.marks = marks;
+                                screen.reset_clicks();
+                                screen.status = format!(
+                                    "Marks set from the volume floor {:.2} x {:.2} m; press Save marks to keep them",
+                                    volume[0], volume[2]
+                                );
+                            }
+                            Err(e) => screen.status = e,
                         }
-                        if ui.small_button("Up").clicked() {
-                            action = Some((i, -1));
-                        }
-                        if ui.small_button("Down").clicked() {
-                            action = Some((i, 1));
-                        }
-                        if ui.small_button("Delete").clicked() {
-                            action = Some((i, 0));
-                        }
-                        for side in 0..n {
-                            let status = match screen.clicks.states(side).get(i) {
-                                Some(Click::Point(_)) => "set",
-                                Some(Click::Hidden) => "hidden",
-                                _ => "next",
-                            };
-                            ui.label(format!("{}:{status}", ["A", "B"][side]));
-                            if ui
-                                .small_button(format!("Hide {}", ["A", "B"][side]))
-                                .clicked()
-                            {
-                                if let Err(e) = screen.clicks.mark_hidden(side, i) {
-                                    screen.status = e;
+                    }
+            });
+            ui.small("Editing marks clears clicks.");
+            let mut edit: Option<(usize, [f32; 3])> = None;
+            let mut action: Option<(usize, i32)> = None;
+            let visible_marks = screen.clicks.marks.marks().to_vec();
+            egui::ScrollArea::vertical()
+                .max_height(180.0)
+                .show(ui, |ui| {
+                    for (i, p) in visible_marks.iter().copied().enumerate() {
+                        ui.horizontal(|ui| {
+                            ui.label(format!("{i}:"));
+                            let mut next = p;
+                            for axis in 0..3 {
+                                ui.add(
+                                    egui::DragValue::new(&mut next[axis])
+                                        .speed(0.01)
+                                        .prefix(["x ", "y ", "z "][axis])
+                                        .suffix(" m"),
+                                );
+                            }
+                            if next != p {
+                                edit = Some((i, next));
+                            }
+                            if ui.small_button("Up").clicked() {
+                                action = Some((i, -1));
+                            }
+                            if ui.small_button("Down").clicked() {
+                                action = Some((i, 1));
+                            }
+                            if ui.small_button("Delete").clicked() {
+                                action = Some((i, 0));
+                            }
+                            for side in 0..n {
+                                let status = match screen.clicks.states(side).get(i) {
+                                    Some(Click::Point(_)) => "set",
+                                    Some(Click::Hidden) => "hidden",
+                                    _ => "next",
+                                };
+                                ui.label(format!("{}:{status}", ["A", "B"][side]));
+                                if ui
+                                    .small_button(format!("Hide {}", ["A", "B"][side]))
+                                    .clicked()
+                                {
+                                    if let Err(e) = screen.clicks.mark_hidden(side, i) {
+                                        screen.status = e;
+                                    }
                                 }
                             }
-                        }
-                    });
-                }
-            });
-        if let Some((i, p)) = edit {
-            let _ = screen.clicks.marks.set(i, p);
-            screen.reset_clicks();
-        }
-        if let Some((i, direction)) = action {
-            let result = match direction {
-                -1 if i > 0 => screen.clicks.marks.move_mark(i, i - 1),
-                1 if i + 1 < screen.clicks.marks.marks().len() => {
-                    screen.clicks.marks.move_mark(i, i + 1)
-                }
-                0 => screen.clicks.marks.delete(i),
-                _ => Ok(()),
-            };
-            if let Err(e) = result {
-                screen.status = e;
-            } else {
+                        });
+                    }
+                });
+            if let Some((i, p)) = edit {
+                let _ = screen.clicks.marks.set(i, p);
                 screen.reset_clicks();
             }
-        }
-        if let Some(results) = &screen.result {
-            ui.horizontal(|ui| {
-                for result in results {
-                    ui.vertical(|ui| {
-                        ui.colored_label(
-                            result.rms_color(),
-                            format!(
-                                "{} RMS {:.2} px; worst mark {}; FOV {:.1}°",
-                                result.camera_name,
-                                result.rms_px,
-                                result.worst_mark,
-                                result.fov_used_degrees
-                            ),
-                        );
-                        for (mark, error) in result
-                            .mark_indices
-                            .iter()
-                            .zip(&result.reprojection_errors_px)
-                        {
-                            ui.label(format!("Mark {mark}: {error:.2} px"));
-                        }
-                    });
+            if let Some((i, direction)) = action {
+                let result = match direction {
+                    -1 if i > 0 => screen.clicks.marks.move_mark(i, i - 1),
+                    1 if i + 1 < screen.clicks.marks.marks().len() => {
+                        screen.clicks.marks.move_mark(i, i + 1)
+                    }
+                    0 => screen.clicks.marks.delete(i),
+                    _ => Ok(()),
+                };
+                if let Err(e) = result {
+                    screen.status = e;
+                } else {
+                    screen.reset_clicks();
                 }
-            });
-        }
+            }
+        });
+        screen.marks_open = header.body_returned.is_some();
         if close {
             self.calibration = None;
         }
@@ -3631,13 +3664,16 @@ fn tolerance_combo(ui: &mut egui::Ui, id: &str, tolerance: &mut f32) {
         ui.colored_label(egui::Color32::YELLOW, "test tolerance");
     }
 }
-fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side: usize) {
-    ui.heading(format!(
-        "Camera {}: {}",
-        ["A", "B"][side],
-        screen.names[side]
-    ));
+fn draw_calibration_preview(
+    ui: &mut egui::Ui,
+    screen: &mut CalibrationUi,
+    side: usize,
+    max_height: f32,
+) {
     ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(format!("{}: {}", ["A", "B"][side], screen.names[side])).strong(),
+        );
         if ui.button("Undo").clicked() {
             screen.clicks.undo(side);
         }
@@ -3646,6 +3682,7 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
         }
         ui.add(egui::Slider::new(&mut screen.zoom[side], 1.0..=8.0).text("Zoom"));
     });
+    let hint = "Click a point to select it for fine-tuning: arrows move 1 px (Shift: 10 px), click or drag to move it, Esc deselects. Hold Shift and scroll or pinch to zoom (centred on the selected point).";
     if screen
         .selected
         .is_some_and(|(s, i)| s == side && screen.clicks.point(side, i).is_none())
@@ -3664,27 +3701,53 @@ fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side:
                 screen.selected = None;
             }
         });
-        ui.label("Arrows move 1 px (Shift: 10 px); click in the image to move it there; drag it; Esc deselects.");
     } else if let Some(i) = screen.clicks.next_index(side) {
         let mark = screen.clicks.marks.marks()[i];
-        ui.label(format!(
-            "Click mark {i} (x {:.2}, y {:.2}, z {:.2})",
-            mark[0], mark[1], mark[2]
-        ));
-        if ui.small_button("Mark next not visible").clicked() {
-            if let Err(e) = screen.clicks.mark_hidden(side, i) {
-                screen.status = e;
+        ui.horizontal(|ui| {
+            ui.label(format!(
+                "Click mark {i} (x {:.2}, y {:.2}, z {:.2})",
+                mark[0], mark[1], mark[2]
+            ));
+            if ui
+                .small_button("Not visible")
+                .on_hover_text("This camera cannot see the mark; skip it")
+                .clicked()
+            {
+                if let Err(e) = screen.clicks.mark_hidden(side, i) {
+                    screen.status = e;
+                }
             }
-        }
+        });
     } else {
-        ui.label("All marks assigned for this camera");
+        ui.horizontal(|ui| {
+            ui.label("All marks assigned");
+            if let Some(result) = screen.result.as_ref().and_then(|r| r.get(side)) {
+                let errors = result
+                    .mark_indices
+                    .iter()
+                    .zip(&result.reprojection_errors_px)
+                    .map(|(mark, error)| format!("Mark {mark}: {error:.2} px"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                ui.colored_label(
+                    result.rms_color(),
+                    format!(
+                        "RMS {:.2} px, worst mark {}",
+                        result.rms_px, result.worst_mark
+                    ),
+                )
+                .on_hover_text(format!("FOV {:.1}°\n{errors}", result.fov_used_degrees));
+            }
+        });
     }
-    ui.label("Click a point to select it for fine-tuning. Hold Shift and scroll or pinch to zoom (centred on the selected point).");
     let source = screen.sizes[side];
     let width = ui.available_width().max(100.0);
-    let height = (width * source[1].max(1) as f32 / source[0].max(1) as f32).clamp(200.0, 560.0);
+    let height = (width * source[1].max(1) as f32 / source[0].max(1) as f32)
+        .min(max_height)
+        .clamp(200.0, 720.0);
     let (rect, response) =
         ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click_and_drag());
+    let response = response.on_hover_text(hint);
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, egui::Color32::from_gray(22));
     let focus = selected.and_then(|i| screen.clicks.point(side, i));
