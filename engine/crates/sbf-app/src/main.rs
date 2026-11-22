@@ -18,7 +18,7 @@ use sbf_app::{
     export_status, export_to_path, export_trail_to_path, input_space_label, key_action, list_takes,
     live_preview::{LivePreview, PREVIEW_ADDR},
     load_settings,
-    multi::{TrackingMode, TrackingSettings, floor_hull, tracking_status},
+    multi::{TrackingMode, TrackingSettings, center_on_area, floor_hull, tracking_status},
     packet_age_label, range_key_action, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
     storage::{
@@ -1802,12 +1802,32 @@ impl App {
             return;
         }
         let mean = self.center_sampler.mean().unwrap();
+        let initial = self.state.engine.settings().initial_xz_m;
+        self.set_center_offset(
+            [initial[0] - mean[0], 0.0, initial[1] - mean[1]],
+            format!(
+                "Center set from pelvis ({:.2}, {:.2}) in room",
+                mean[0], mean[1]
+            ),
+        );
+        self.center_sampler = CenterSampler::new(self.center_countdown).unwrap();
+    }
+    /// Puts the taped tracking area (floor marks) in the middle of the volume floor.
+    fn center_on_taped_area(&mut self) {
+        let fit = locate_root()
+            .and_then(|root| {
+                fs::read(root.join("sensing/marks.json"))
+                    .map_err(|e| format!("Cannot read sensing/marks.json: {e}"))
+            })
+            .and_then(|bytes| center_on_area(&bytes, self.state.engine.settings().volume_size_m));
+        match fit {
+            Ok(fit) => self.set_center_offset(fit.offset, fit.message()),
+            Err(e) => self.status = e,
+        }
+    }
+    fn set_center_offset(&mut self, offset: [f32; 3], message: String) {
         let mut settings = self.state.engine.settings().clone();
-        settings.room_to_volume_m = Some([
-            settings.initial_xz_m[0] - mean[0],
-            0.0,
-            settings.initial_xz_m[1] - mean[1],
-        ]);
+        settings.room_to_volume_m = Some(offset);
         settings.center_set_at_utc = Some(
             Command::new("date")
                 .args(["-u", "+%Y-%m-%d %H:%M UTC"])
@@ -1821,14 +1841,10 @@ impl App {
         match self.state.apply_settings(settings) {
             Ok(_) => {
                 self.persist();
-                self.status = format!(
-                    "Center set from pelvis ({:.2}, {:.2}) in room",
-                    mean[0], mean[1]
-                );
+                self.status = message;
             }
             Err(e) => self.status = e,
         }
-        self.center_sampler = CenterSampler::new(self.center_countdown).unwrap();
     }
     fn clear_center(&mut self) {
         let mut settings = self.state.engine.settings().clone();
@@ -3402,6 +3418,15 @@ impl App {
                     .clicked()
                 {
                     self.begin_set_center(Instant::now());
+                }
+                if ui
+                    .button("Center on taped area")
+                    .on_hover_text(
+                        "Move the volume so the taped floor area (calibration marks) sits in its middle",
+                    )
+                    .clicked()
+                {
+                    self.center_on_taped_area();
                 }
                 if self.state.engine.settings().room_to_volume_m.is_some()
                     && ui.button("Clear center").clicked()

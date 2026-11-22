@@ -671,3 +671,53 @@ fn udp_receiver_keeps_latest_and_counts_rejections() {
     assert_eq!(receiver.rejection_counts()[0], 1);
     assert_eq!(latest.unwrap().frame, 3);
 }
+
+fn framed(x: f32, frame: u64, t: u64) -> Packet {
+    let mut p = pose(x, Space::Room, t);
+    p.frame = frame;
+    p
+}
+
+#[test]
+fn restarted_sender_with_newer_capture_time_is_a_new_stream() {
+    // Sensing restarted (Stop then Start): frames count from 0 again, the clock keeps going.
+    let s = Settings::default();
+    let mut tr = PoseTracker::new();
+    tr.ingest(framed(1.0, 1458, 1_000_000_000), &s).unwrap();
+    tr.ingest(framed(1.1, 1459, 1_040_000_000), &s).unwrap();
+    tr.ingest(framed(1.5, 0, 9_000_000_000), &s).unwrap();
+    // A new stream starts without velocity history from the old one.
+    assert!(tr.capsules().iter().all(|c| c.va == [0.0; 3]));
+    tr.ingest(framed(1.6, 1, 9_100_000_000), &s).unwrap();
+    assert!(tr.capsules().iter().any(|c| c.va[0] > 0.9));
+}
+
+#[test]
+fn stale_or_repeated_frames_are_still_refused() {
+    let s = Settings::default();
+    let mut tr = PoseTracker::new();
+    tr.ingest(framed(1.0, 3000, 2_000_000_000), &s).unwrap();
+    // Reordered datagram: older frame and older capture time.
+    assert!(tr.ingest(framed(1.0, 2999, 1_990_000_000), &s).is_err());
+    // Repeated frame number, even with a newer clock.
+    assert!(tr.ingest(framed(1.0, 3000, 2_010_000_000), &s).is_err());
+    // Newer frame but older capture time.
+    assert!(tr.ingest(framed(1.0, 3001, 1_000_000_000), &s).is_err());
+    tr.ingest(framed(1.0, 3001, 2_040_000_000), &s).unwrap();
+}
+
+#[test]
+fn engine_keeps_moving_dots_after_sensing_restart() {
+    let mut engine = Engine::new(Settings::default()).unwrap();
+    engine
+        .step_with_pose(Some(framed(1.0, 1458, 1_000_000_000)))
+        .unwrap();
+    let before = engine.dancer_position().unwrap();
+    engine
+        .step_with_pose(Some(framed(1.4, 0, 9_000_000_000)))
+        .unwrap();
+    engine
+        .step_with_pose(Some(framed(1.6, 1, 9_040_000_000)))
+        .unwrap();
+    assert_ne!(engine.dancer_position().unwrap(), before);
+}

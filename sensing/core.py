@@ -650,24 +650,50 @@ BONES=[('left_shoulder','right_shoulder'),('left_hip','right_hip'),('left_should
 PERSON_COLORS=[(60,230,90),(255,170,40),(80,170,255),(240,90,200)]
 
 
-def encode_preview(frame_rgb, poses_px, side, frame_no, width=480):
-    """A small JPEG of one camera frame with the detected skeletons, as one UDP datagram."""
+IGNORED_COLOR=(150,150,150)
+AREA_COLOR=(255,220,0)
+FOOT_INSIDE=(60,230,90)
+FOOT_OUTSIDE=(255,60,60)
+
+
+def _pixel(xy, scale, w0, h0):
+    x,y=(float(v) for v in xy)
+    if not (math.isfinite(x) and math.isfinite(y)) or not (-w0<=x<=2*w0 and -h0<=y<=2*h0): return None
+    return (int(round(x*scale)),int(round(y*scale)))
+
+
+def encode_preview(frame_rgb, poses_px, side, frame_no, width=480, styles=None, outline_px=None, feet=None):
+    """A small JPEG of one camera frame with the detected skeletons, as one UDP datagram.
+
+    `styles` gives each pose's tracker status: 'tracked' poses are drawn in colour, any other
+    status (ignored, outside, unplaced) in grey. `outline_px` is the taped area as the
+    calibration sees it; `feet` are ((x, y), inside) floor points, green inside, red outside."""
     if side not in (0,1): raise ValueError('preview side must be 0 or 1')
     if frame_rgb.ndim!=3 or frame_rgb.shape[2]!=3: raise ValueError('preview needs an RGB frame')
     h0,w0=frame_rgb.shape[:2]
     scale=width/w0; height=max(1,round(h0*scale))
     small=cv2.resize(frame_rgb,(width,height),interpolation=cv2.INTER_AREA)
     bgr=cv2.cvtColor(small,cv2.COLOR_RGB2BGR)
+    if outline_px is not None:
+        pts=[_pixel(xy,scale,w0,h0) for xy in np.asarray(outline_px,float).reshape(-1,2)]
+        for a,b in zip(pts,pts[1:]):
+            if a is not None and b is not None: cv2.line(bgr,a,b,AREA_COLOR[::-1],2,cv2.LINE_AA)
+    coloured=0
     for n,pose in enumerate(poses_px):
-        color=PERSON_COLORS[n%len(PERSON_COLORS)][::-1]
+        tracked=styles is None or (n<len(styles) and styles[n]=='tracked')
+        if tracked: color=PERSON_COLORS[coloured%len(PERSON_COLORS)][::-1]; coloured+=1
+        else: color=IGNORED_COLOR
         pts={}
         for name,(xy,conf) in pose.items():
-            x,y=xy
-            if conf<.3 or not (math.isfinite(x) and math.isfinite(y)) or not (-w0<=x<=2*w0 and -h0<=y<=2*h0): continue
-            pts[name]=(int(round(x*scale)),int(round(y*scale)))
+            if conf<.3: continue
+            p=_pixel(xy,scale,w0,h0)
+            if p is not None: pts[name]=p
         for a,b in BONES:
-            if a in pts and b in pts: cv2.line(bgr,pts[a],pts[b],color,2,cv2.LINE_AA)
-        for p in pts.values(): cv2.circle(bgr,p,3,color,-1,cv2.LINE_AA)
+            if a in pts and b in pts: cv2.line(bgr,pts[a],pts[b],color,2 if tracked else 1,cv2.LINE_AA)
+        for p in pts.values(): cv2.circle(bgr,p,3 if tracked else 2,color,-1,cv2.LINE_AA)
+    for xy,inside in feet or []:
+        p=_pixel(xy,scale,w0,h0)
+        if p is not None: cv2.circle(bgr,p,6,(FOOT_INSIDE if inside else FOOT_OUTSIDE)[::-1],-1,cv2.LINE_AA)
     for quality in (70,50,35,20):
         ok,jpeg=cv2.imencode('.jpg',bgr,[cv2.IMWRITE_JPEG_QUALITY,quality])
         if ok and PREVIEW_HEADER.size+len(jpeg)<=PREVIEW_MAX_BYTES:
@@ -681,11 +707,11 @@ class PreviewSender:
         self.target=target; self.interval_s=interval_s; self.clock=clock
         self.socket=udp_sender(); self.socket.setblocking(False)
         self.last=[None,None]; self.frames=[0,0]; self.errors=0
-    def maybe_send(self, side, frame_rgb, poses_px):
+    def maybe_send(self, side, frame_rgb, poses_px, **overlay):
         now=self.clock()
         if self.last[side] is not None and now-self.last[side]<self.interval_s: return False
         self.last[side]=now; self.frames[side]+=1
-        packet=encode_preview(frame_rgb,poses_px,side,self.frames[side])
+        packet=encode_preview(frame_rgb,poses_px,side,self.frames[side],**overlay)
         if packet is None: return False
         try: self.socket.sendto(packet,self.target)
         except OSError as exc:
@@ -697,6 +723,29 @@ class PreviewSender:
 
 
 ANKLE_HEIGHT_M=.07
+
+
+def project_floor(points_xz, K, R, t, dist=None, height=0.):
+    """Room floor points (x, z) at `height` to camera pixels, through the lens model when given.
+    Points behind or level with the camera come back NaN."""
+    xz=np.asarray(points_xz,float).reshape(-1,2)
+    P=np.column_stack([xz[:,0],np.full(len(xz),float(height)),xz[:,1]])
+    R=np.asarray(R,float); t=np.asarray(t,float).ravel()
+    out=np.full((len(xz),2),np.nan)
+    front=(P@R.T+t)[:,2]>.05
+    if front.any():
+        rvec,_=cv2.Rodrigues(R)
+        d=np.asarray(dist if dist is not None else np.zeros(5),float).ravel()
+        px,_=cv2.projectPoints(P[front],rvec,t,np.asarray(K,float),d)
+        out[front]=px.reshape(-1,2)
+    return out
+
+
+def area_outline(area, steps=16):
+    """Closed polyline along the area's edge (x, z), densely sampled so lens curvature shows."""
+    v=[np.asarray(p,float) for p in area.vertices]
+    pts=[a+(b-a)*k/steps for a,b in zip(v,v[1:]+v[:1]) for k in range(steps)]
+    return np.array(pts+[v[0]])
 
 
 def lift_mono(view, world, K, R, t, prior_depth=None, ankle_height=ANKLE_HEIGHT_M):
@@ -766,11 +815,14 @@ class MonoTracker:
         for ident,track in list(self.tracks.items()):
             if t_ns-track['seen']>1_000_000_000: del self.tracks[ident]
         candidates=[]
-        for view,world in zip(views,worlds):
+        status=[dict(status='unplaced',floor=None) for _ in views]
+        for k,(view,world) in enumerate(zip(views,worlds)):
             person=lift_mono(view,world,self.K,self.R,self.t,None,self.ankle_height)
             if person is None:
                 person=lift_mono(view,world,self.K,self.R,self.t,self._prior(view),self.ankle_height)
-            if person is not None: candidates.append(person)
+            if person is not None:
+                person['view']=k; candidates.append(person)
+                status[k]=dict(status='outside',floor=np.asarray(person['floor'],float))
         ids=list(self.tracks)
         costs=[]
         for ident in ids:
@@ -779,19 +831,21 @@ class MonoTracker:
         used=set(); seen=set(); outside=0
         for row,col in _assignment(costs,1e9):
             track=self.tracks[ids[row]]; c=candidates[col]
-            track.update(floor=c['floor'],pelvis=c['pelvis'],depth=c['depth'],joints=c['joints'],seen=t_ns)
+            track.update(floor=c['floor'],pelvis=c['pelvis'],depth=c['depth'],joints=c['joints'],seen=t_ns,view=c['view'])
             used.add(col); seen.add(ids[row])
         for col,c in enumerate(candidates):
             if col in used: continue
             if not self.area.contains(c['floor']): outside+=1; continue
             if self.next_id>0xffffffff: raise ValueError('track id exceeds u32')
             ident=self.next_id; self.next_id+=1
-            self.tracks[ident]=dict(floor=c['floor'],pelvis=c['pelvis'],depth=c['depth'],joints=c['joints'],seen=t_ns,entered=t_ns)
+            self.tracks[ident]=dict(floor=c['floor'],pelvis=c['pelvis'],depth=c['depth'],joints=c['joints'],seen=t_ns,entered=t_ns,view=c['view'])
             seen.add(ident)
         for ident in list(seen):
             if self.area.signed_distance(self.tracks[ident]['floor'])<-.1:
                 del self.tracks[ident]; seen.remove(ident); outside+=1
-        visible=[dict(id=i,joints=self.tracks[i]['joints']) for i in sorted(seen,key=lambda i:(self.tracks[i]['entered'],i))]
+        order=sorted(seen,key=lambda i:(self.tracks[i]['entered'],i))
         limit=1 if self.mode=='single' else self.max_people
+        for n,i in enumerate(order): status[self.tracks[i]['view']]['status']='tracked' if n<limit else 'ignored'
+        visible=[dict(id=i,joints=self.tracks[i]['joints']) for i in order]
         return dict(people=visible[:limit],detected=len(views),outside=outside,unmatched_a=0,unmatched_b=0,
-                    id_switches=self.id_switches,accepted_errors_px=[],refused_pairs=0)
+                    id_switches=self.id_switches,accepted_errors_px=[],refused_pairs=0,views=status)
