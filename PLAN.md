@@ -122,25 +122,7 @@ Engine work is kept product code: full TDD (Section 5). Two-camera sensing is hy
 
 ## Handoff Log
 
-Entries from 2026-11-16 to 2026-11-22 13:54: `docs/plan-archive/2026-11.md`.
-
-### 2026-11-22 14:04 CET -- Claude Code (coordinator, user-driven session)
-- State: User calibrated on the Mac (8 floor marks, preset 2.4 x 1.7 m, all clicked in both views) and started Single tracking; nobody was detected. Sensing log: calibration RMS 13.3 px (A) and 28.8 px (B), matching threshold 18.6 px, `people=0.0`, `refused_pairs` about equal to the per-camera detections every second, so every A/B pairing is refused as geometrically inconsistent.
-- Decisions: Not a code fault in the new calibration path. Analysis of the user's clicks on studio: no floor aspect ratio fits (best B still 23 px); the four midpoints miss the corner homography's prediction by up to 33 px (A) and 71 px (B), which a pinhole model with any rectangle cannot explain. Most likely lens distortion: both feeds are action-camera live views through Cam Link 4K with the camera HUD visible and a very wide view, and the calibration model has no distortion term; B's mark 2 is at the bottom image edge (y 1068 of 1080). Untaped or mis-measured midpoints would also do it.
-- Next steps: User sets both cameras to a linear / distortion-corrected lens mode and clean HDMI output (no HUD), keeps marks away from the image edges, checks the tape positions, recalibrates (green below 3 px, at most 5 px). If the cameras have no linear mode, add a radial distortion term to `sensing/core.py` `calibrate` (needs more marks than 8 or a checkerboard step) -- ask the user first. Consider surfacing `refused_pairs` and a red-RMS warning in the app status.
-- Open questions: Which camera models these are and whether they have a linear lens mode.
-
-### 2026-11-22 14:21 CET -- Claude Code (coordinator, user-driven session)
-- State: Calibration feedback merged (ee81066) and lens correction merged (c3ed500), both pushed and built on the Mac (task notes). PLAN.md archived to 16.9 KB: handoffs 2026-11-21 22:00 to 2026-11-22 13:54 and the 15 finished build tasks moved verbatim to `docs/plan-archive/2026-11.md`.
-- Decisions: Checkerboard frames are saved from the app's own previews (no second camera session, no OpenCV in the app); lens files are named by the hex of the camera uniqueID so Rust and Python find them without a hash dependency; the standard 5-coefficient model, since the cameras' FOV estimated about 62 to 85 degrees under the wrong model and the synthetic 108-degree test recovers f within 1.5 %.
-- Next steps: User prints the board, runs `tests/manual/lens-calibration.md`, then Calibrate (points kept) and a Single tracking test. If the lens RMS stays high or edges fail, consider the rational or fisheye model.
-- Open questions: Dots leaving the volume; fluid file size; volume axes on the Mac (2.4 x 4.0 x 1.7 m with y = 4.0 m height; the user may have meant z as height).
-
-### 2026-11-22 14:37 CET -- Claude Code (coordinator, user-driven session)
-- State: Point fine-tuning and calibration tolerance merged (d5973af), pushed, built on the Mac (task note).
-- Decisions: Tolerance as presets in a combo (5, 10, 20, 30, 50 px), not a drag value, so a running sensing source restarts once per change; only values above 5 are sent, so the default sensing behaviour is byte-for-byte the same command line as before.
-- Next steps: User tests tracking with a raised tolerance, then does the lens step to get back under 5 px for real use.
-- Open questions: Dots leaving the volume; fluid file size; volume axes on the Mac (y = 4.0 m height).
+Entries from 2026-11-16 to 2026-11-22 14:37: `docs/plan-archive/2026-11.md`.
 
 ### 2026-11-22 15:08 CET -- Claude Code (coordinator, user-driven session)
 - State: Live camera preview (29b03a3) and one-camera mode (c2b77fc) merged, pushed, built on the Mac (task notes). Both [todo] until the user checks them with real cameras.
