@@ -594,7 +594,7 @@ class MultiPersonTracker:
 
 
 def validate_message(msg):
-    if msg.get('v') not in (0, 1) or msg.get('space')!='room' or msg.get('source')!='mediapipe-stereo': raise ValueError('invalid pose stream header')
+    if msg.get('v') not in (0, 1) or msg.get('space')!='room' or msg.get('source') not in ('mediapipe-stereo','mediapipe-mono'): raise ValueError('invalid pose stream header')
     if not isinstance(msg.get('frame'),int) or msg['frame']<0: raise ValueError('invalid frame counter')
     if not isinstance(msg.get('t_capture_ns'),int) or not isinstance(msg.get('t_send_ns'),int) or msg['t_send_ns']<msg['t_capture_ns']: raise ValueError('invalid timestamps')
     if msg['v'] == 1:
@@ -620,8 +620,8 @@ def validate_message(msg):
 
 class PoseSender:
     def __init__(self,target): self.target=target; self.socket=socket.socket(socket.AF_INET,socket.SOCK_DGRAM); self.frame=0
-    def send(self,capture_ns,joints,*,mode='single',detected=0,outside=0,stream_version=0):
-        msg=dict(v=stream_version,source='mediapipe-stereo',frame=self.frame,t_capture_ns=int(capture_ns),t_send_ns=time.monotonic_ns(),space='room')
+    def send(self,capture_ns,joints,*,mode='single',detected=0,outside=0,stream_version=0,source='mediapipe-stereo'):
+        msg=dict(v=stream_version,source=source,frame=self.frame,t_capture_ns=int(capture_ns),t_send_ns=time.monotonic_ns(),space='room')
         if stream_version == 0: msg['joints'] = joints
         elif stream_version == 1: msg.update(mode=mode,detected=detected,outside=outside,people=joints)
         else: raise ValueError('stream version must be 0 or 1')
@@ -682,3 +682,104 @@ class PreviewSender:
         except OSError: return False
         return True
     def close(self): self.socket.close()
+
+
+ANKLE_HEIGHT_M=.07
+
+
+def lift_mono(view, world, K, R, t, prior_depth=None, ankle_height=ANKLE_HEIGHT_M):
+    """One person's room joints from one calibrated camera.
+
+    The ankle rays meet the plane at ankle height, which fixes their camera depth; every other
+    joint sits on its own pixel ray at that depth plus its depth offset from MediaPipe's world
+    landmarks (camera-aligned, metric). Without usable ankles, `prior_depth` (the person's last
+    pelvis depth) anchors the pelvis instead. Returns None when nothing can be placed."""
+    K=np.asarray(K,float); R=np.asarray(R,float); t=np.asarray(t,float).ravel()
+    Kinv=np.linalg.inv(K); C=-R.T@t
+    usable={n for n in view if n in world and view[n][1]>=.3 and world[n][1]>=.2}
+    for n in usable:
+        if not (np.isfinite(np.asarray(view[n][0],float)).all() and np.isfinite(np.asarray(world[n][0],float)).all()):
+            return None
+    if 'pelvis' not in usable: return None
+    depths=[]; floor=[]; wz=[]
+    for n in ('left_ankle','right_ankle'):
+        if n not in usable: continue
+        d=R.T@(Kinv@np.array([*view[n][0],1.]))
+        if d[1]>=-1e-9: continue  # the ray does not go down to the floor
+        s=(ankle_height-C[1])/d[1]
+        if s<=0: continue
+        P=C+s*d; z=(R@P+t)[2]
+        if z<=.1: continue
+        depths.append(z); floor.append(P[[0,2]]); wz.append(float(world[n][0][2]))
+    if depths:
+        anchor_depth=float(np.mean(depths)); anchor_wz=float(np.mean(wz))
+    elif prior_depth is not None and math.isfinite(prior_depth) and prior_depth>.1:
+        anchor_depth=float(prior_depth); anchor_wz=float(world['pelvis'][0][2])
+    else:
+        return None
+    joints=[]; pelvis=None
+    for n in sorted(usable):
+        depth=anchor_depth+(float(world[n][0][2])-anchor_wz)
+        if depth<=.1: continue
+        X=R.T@(depth*(Kinv@np.array([*view[n][0],1.]))-t)
+        joints.append(dict(name=n,x=float(X[0]),y=float(X[1]),z=float(X[2]),conf=float(np.clip(min(view[n][1],world[n][1]),0,1))))
+        if n=='pelvis': pelvis=X; pelvis_depth=depth
+    if pelvis is None: return None
+    floor_xz=np.mean(floor,axis=0) if floor else pelvis[[0,2]]
+    return dict(joints=joints,floor=np.asarray(floor_xz,float),pelvis=pelvis,depth=pelvis_depth)
+
+
+class MonoTracker:
+    """Persistent people from one camera: same area, entry-order and output rules as the
+    two-camera tracker, with 3D from `lift_mono`."""
+    def __init__(self, K, pose, area, mode='single', max_people=4, ankle_height=ANKLE_HEIGHT_M):
+        if mode not in ('single','multi'): raise ValueError('people must be single or multi')
+        if not isinstance(max_people,int) or not 1<=max_people<=4: raise ValueError('max people must be 1 to 4')
+        self.K=np.asarray(K,float); self.R,self.t=(np.asarray(pose[0],float),np.asarray(pose[1],float).ravel())
+        self.area=area; self.mode=mode; self.max_people=max_people; self.ankle_height=ankle_height
+        self.tracks={}; self.next_id=0; self.id_switches=0
+
+    def _prior(self, view):
+        """Depth of the track whose pelvis projects nearest this detection's pelvis (80 px)."""
+        if 'pelvis' not in view or not self.tracks: return None
+        best=None
+        for track in self.tracks.values():
+            q=self.K@(self.R@track['pelvis']+self.t)
+            if q[2]<=0: continue
+            d=np.linalg.norm(q[:2]/q[2]-np.asarray(view['pelvis'][0],float))
+            if d<80 and (best is None or d<best[0]): best=(d,track['depth'])
+        return best[1] if best else None
+
+    def process(self, views, worlds, t_ns):
+        for ident,track in list(self.tracks.items()):
+            if t_ns-track['seen']>1_000_000_000: del self.tracks[ident]
+        candidates=[]
+        for view,world in zip(views,worlds):
+            person=lift_mono(view,world,self.K,self.R,self.t,None,self.ankle_height)
+            if person is None:
+                person=lift_mono(view,world,self.K,self.R,self.t,self._prior(view),self.ankle_height)
+            if person is not None: candidates.append(person)
+        ids=list(self.tracks)
+        costs=[]
+        for ident in ids:
+            track=self.tracks[ident]; dt=max(0,(t_ns-track['seen'])/1e9)
+            costs.append([float(np.linalg.norm(c['floor']-track['floor'])) if np.linalg.norm(c['floor']-track['floor'])<=3*max(dt,.033)+.3 else float('inf') for c in candidates])
+        used=set(); seen=set(); outside=0
+        for row,col in _assignment(costs,1e9):
+            track=self.tracks[ids[row]]; c=candidates[col]
+            track.update(floor=c['floor'],pelvis=c['pelvis'],depth=c['depth'],joints=c['joints'],seen=t_ns)
+            used.add(col); seen.add(ids[row])
+        for col,c in enumerate(candidates):
+            if col in used: continue
+            if not self.area.contains(c['floor']): outside+=1; continue
+            if self.next_id>0xffffffff: raise ValueError('track id exceeds u32')
+            ident=self.next_id; self.next_id+=1
+            self.tracks[ident]=dict(floor=c['floor'],pelvis=c['pelvis'],depth=c['depth'],joints=c['joints'],seen=t_ns,entered=t_ns)
+            seen.add(ident)
+        for ident in list(seen):
+            if self.area.signed_distance(self.tracks[ident]['floor'])<-.1:
+                del self.tracks[ident]; seen.remove(ident); outside+=1
+        visible=[dict(id=i,joints=self.tracks[i]['joints']) for i in sorted(seen,key=lambda i:(self.tracks[i]['entered'],i))]
+        limit=1 if self.mode=='single' else self.max_people
+        return dict(people=visible[:limit],detected=len(views),outside=outside,unmatched_a=0,unmatched_b=0,
+                    id_switches=self.id_switches,accepted_errors_px=[],refused_pairs=0)
