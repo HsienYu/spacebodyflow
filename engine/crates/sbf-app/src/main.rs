@@ -9,8 +9,12 @@ use sbf_app::{
         apply_preview_zoom, parse_results,
     },
     center::{CenterPhase, CenterSampler},
-    dancer_position_label, draw_view_controls, export_status, export_to_path, export_trail_to_path,
-    input_space_label, key_action, list_takes, load_settings,
+    dancer_position_label, draw_view_controls,
+    export_folder::{
+        ExportFolderSettings, FolderPicker, folder_picker_command, resolve_export_dir,
+    },
+    export_status, export_to_path, export_trail_to_path, input_space_label, key_action, list_takes,
+    load_settings,
     multi::{TrackingMode, TrackingSettings, floor_hull, tracking_status},
     packet_age_label, range_key_action, save_settings,
     sensing::{SensingSupervisor, SourcePhase, copy_marks, locate_root},
@@ -1120,6 +1124,9 @@ struct App {
     export_cancel: Option<Arc<AtomicBool>>,
     export_progress: Arc<AtomicUsize>,
     export_destination: ExportDestination,
+    export_folder: ExportFolderSettings,
+    folder_picker: Option<FolderPicker>,
+    export_error: Option<String>,
     last_export: Option<PathBuf>,
     export_rx: Option<mpsc::Receiver<Result<String, String>>>,
     window: Option<Arc<Window>>,
@@ -1151,6 +1158,14 @@ impl App {
                 format!("Tracking settings reset: {e}"),
             ),
         };
+        let (export_folder, export_folder_error) =
+            match ExportFolderSettings::load(&storage.export_settings()) {
+                Ok(value) => (value, String::new()),
+                Err(e) => (
+                    ExportFolderSettings::default(),
+                    format!("Export folder reset: {e}"),
+                ),
+            };
         let draft = state.engine.settings().clone();
         let style = DotStyle::for_spacing(draft.spacing_m);
         let export_options = ExportOptions::ui_defaults(draft.spacing_m).0;
@@ -1194,7 +1209,7 @@ impl App {
             camera: Camera::default(),
             style,
             shuttle: Shuttle::default(),
-            status: [tracking_error, status, root_error]
+            status: [tracking_error, export_folder_error, status, root_error]
                 .into_iter()
                 .filter(|s| !s.is_empty())
                 .collect::<Vec<_>>()
@@ -1220,6 +1235,9 @@ impl App {
             export_cancel: None,
             export_progress: Arc::new(AtomicUsize::new(0)),
             export_destination: ExportDestination::default(),
+            export_folder,
+            folder_picker: None,
+            export_error: None,
             last_export: None,
             export_rx: None,
             window: None,
@@ -1294,6 +1312,9 @@ impl App {
                 }
                 self.data_folder_draft = self.storage.root().display().to_string();
                 self.export_destination.clear();
+                self.export_folder =
+                    ExportFolderSettings::load(&self.storage.export_settings()).unwrap_or_default();
+                self.export_error = None;
                 self.last_export = None;
                 self.refresh_takes();
                 self.status = match settings_copy {
@@ -1852,6 +1873,9 @@ impl App {
             {
                 self.start_export();
             }
+            if let Some(e) = &self.export_error {
+                ui.colored_label(egui::Color32::from_rgb(255, 120, 110), e);
+            }
             if let Some(cancel) = &self.export_cancel {
                 ui.label(format!(
                     "{}%",
@@ -2032,7 +2056,27 @@ impl App {
             );
             ui.add(egui::Slider::new(&mut self.export_options.iso_level, 0.0..=0.99).text("Iso"));
         }
-        ui.label("Destination:");
+        ui.label("Export folder:");
+        let folder = match &self.export_folder.folder {
+            Some(dir) => dir.display().to_string(),
+            None => format!("{} (default)", self.storage.exports().display()),
+        };
+        ui.small(folder);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(
+                    self.folder_picker.is_none(),
+                    egui::Button::new("Choose folder…"),
+                )
+                .clicked()
+            {
+                self.choose_export_folder();
+            }
+            if self.export_folder.folder.is_some() && ui.button("Default").clicked() {
+                self.set_export_folder(None);
+            }
+        });
+        ui.label("File name (optional, automatic when empty):");
         let mut shown = self.export_destination.display().to_owned();
         if ui.text_edit_singleline(&mut shown).changed() {
             self.export_destination.user_typed(&shown);
@@ -2236,6 +2280,49 @@ impl App {
             self.calibration = None;
         }
     }
+    /// The folder exports go to: the chosen one, or the data folder's `exports/` (created).
+    fn export_dir(&self) -> Result<PathBuf, String> {
+        match &self.export_folder.folder {
+            None => self.storage.ensure_exports(),
+            Some(dir) => resolve_export_dir(Some(dir), &self.storage.exports()),
+        }
+    }
+    /// An export that could not start or failed: shown in red next to the Export button.
+    fn fail_export(&mut self, e: String) {
+        self.status = format!("Export failed: {e}");
+        self.export_error = Some(e);
+    }
+    fn choose_export_folder(&mut self) {
+        let start = self
+            .export_dir()
+            .ok()
+            .filter(|d| d.is_dir())
+            .or_else(|| std::env::var_os("HOME").map(PathBuf::from))
+            .unwrap_or_else(|| PathBuf::from("/"));
+        self.folder_picker = Some(FolderPicker::start(folder_picker_command(
+            cfg!(target_os = "macos"),
+            &start,
+        )));
+        self.status = "Choosing export folder…".into();
+    }
+    fn set_export_folder(&mut self, folder: Option<PathBuf>) {
+        let next = ExportFolderSettings { folder };
+        match next.save(&self.storage.export_settings()) {
+            Ok(()) => {
+                self.status = match &next.folder {
+                    Some(dir) => format!("Export folder: {}", dir.display()),
+                    None => format!(
+                        "Export folder: {} (default)",
+                        self.storage.exports().display()
+                    ),
+                };
+                self.export_folder = next;
+                self.export_destination.clear();
+                self.export_error = None;
+            }
+            Err(e) => self.status = e,
+        }
+    }
     fn start_export(&mut self) {
         if self.export_rx.is_some() {
             return;
@@ -2246,10 +2333,10 @@ impl App {
         }
         let snapshot = self.state.snapshot();
         let options = self.export_options.clone();
-        let dir = match self.storage.ensure_exports() {
+        let dir = match self.export_dir() {
             Ok(dir) => dir,
             Err(e) => {
-                self.status = e;
+                self.fail_export(e);
                 return;
             }
         };
@@ -2274,13 +2361,13 @@ impl App {
         {
             Ok(path) => path,
             Err(e) => {
-                self.status = e;
+                self.fail_export(e);
                 return;
             }
         };
         if let Some(parent) = p.parent() {
             if let Err(e) = fs::create_dir_all(parent) {
-                self.status = format!("Create export folder {}: {e}", parent.display());
+                self.fail_export(format!("Create export folder {}: {e}", parent.display()));
                 return;
             }
         }
@@ -2288,6 +2375,7 @@ impl App {
         self.last_export = Some(p.clone());
         let (tx, rx) = mpsc::channel();
         self.export_rx = Some(rx);
+        self.export_error = None;
         self.status = "Exporting...".into();
         std::thread::spawn(move || {
             let result = export_to_path(&snapshot, &options, &p)
@@ -2297,25 +2385,25 @@ impl App {
     }
     fn start_trail_export(&mut self) {
         let Some(timeline) = &self.state.timeline else {
-            self.status = "Open a take to export a motion trail".into();
+            self.fail_export("Open a take first (Take > Open) to export a motion trail".into());
             return;
         };
         let range = match self.trail_markers.range(timeline.take().steps.len()) {
             Ok(range) => range,
             Err(e) => {
-                self.status = e;
+                self.fail_export(e);
                 return;
             }
         };
         if let Err(e) = self.trail_options.validate() {
-            self.status = e;
+            self.fail_export(e);
             return;
         }
         let take = timeline.take().clone();
-        let dir = match self.storage.ensure_exports() {
+        let dir = match self.export_dir() {
             Ok(dir) => dir,
             Err(e) => {
-                self.status = e;
+                self.fail_export(e);
                 return;
             }
         };
@@ -2334,13 +2422,13 @@ impl App {
         ) {
             Ok(p) => p,
             Err(e) => {
-                self.status = e;
+                self.fail_export(e);
                 return;
             }
         };
         if let Some(parent) = path.parent() {
             if let Err(e) = fs::create_dir_all(parent) {
-                self.status = format!("Create export folder {}: {e}", parent.display());
+                self.fail_export(format!("Create export folder {}: {e}", parent.display()));
                 return;
             }
         }
@@ -2355,6 +2443,7 @@ impl App {
         self.last_export = Some(path.clone());
         let (tx, rx) = mpsc::channel();
         self.export_rx = Some(rx);
+        self.export_error = None;
         self.status = "Exporting motion trail…".into();
         std::thread::spawn(move || {
             let result = export_trail_to_path(
@@ -2549,12 +2638,23 @@ impl App {
         };
         if let Some(rx) = &self.export_rx {
             if let Ok(r) = rx.try_recv() {
-                if r.is_err() {
-                    self.last_export = None;
+                match r {
+                    Ok(msg) => self.status = msg,
+                    Err(e) => {
+                        self.last_export = None;
+                        self.fail_export(e);
+                    }
                 }
-                self.status = r.unwrap_or_else(|e| e);
                 self.export_rx = None;
                 self.export_cancel = None;
+            }
+        }
+        if let Some(r) = self.folder_picker.as_ref().and_then(|p| p.poll()) {
+            self.folder_picker = None;
+            match r {
+                Ok(Some(dir)) => self.set_export_folder(Some(dir)),
+                Ok(None) => self.status = "Export folder unchanged".into(),
+                Err(e) => self.status = e,
             }
         }
         if let Some(r) = &self.receiver {

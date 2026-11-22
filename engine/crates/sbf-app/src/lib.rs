@@ -23,6 +23,7 @@ use std::{
 
 pub mod calibration;
 pub mod center;
+pub mod export_folder;
 pub mod multi;
 pub mod sensing;
 pub mod storage;
@@ -1167,10 +1168,23 @@ impl ExportDestination {
                     raw.display()
                 ));
             }
-            if raw.is_absolute() {
+            let typed = if raw.is_absolute() {
                 raw
             } else {
                 dir.join(raw)
+            };
+            // A folder (existing, or written with a trailing slash) gets the automatic name.
+            let as_folder = input.ends_with('/') || input.ends_with(std::path::MAIN_SEPARATOR);
+            if typed.is_dir() {
+                typed.join(
+                    default
+                        .file_name()
+                        .ok_or("Export destination has no file name")?,
+                )
+            } else if as_folder {
+                return Err(format!("Export folder not found: {}", typed.display()));
+            } else {
+                typed
             }
         } else {
             default
