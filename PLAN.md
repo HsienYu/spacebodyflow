@@ -124,19 +124,7 @@ Engine work is kept product code: full TDD (Section 5). Two-camera sensing is hy
 
 ## Handoff Log
 
-Entries from 2026-11-16 to 2026-11-22 15:13: `docs/plan-archive/2026-11.md`.
-
-### 2026-11-22 16:37 CET -- Claude Code (coordinator, user-driven session)
-- State: Restart rejection fixed, annotated one-camera preview and Center on taped area merged (bc401dd), pushed, built on the Mac (task notes). [todo] until the user checks them.
-- Decisions: A restart is recognised by a lower frame number with a newer capture time (both monotonic per sender), so reordered or repeated datagrams are still refused. Centering uses the bounding box of the floor marks' hull and keeps y at 0.
-- Next steps: User restarts sensing and checks the yellow outline against the real tape; if it is off, lens step and recalibration; if it matches but the feet land outside or pelvis heights stay near the floor, revisit the depth offset in `lift_mono`. User asked how to move the app to another Mac for testing: answered with options; a packaging script is not built yet.
-- Open questions: Dots leaving the volume; fluid file size; volume axes on the Mac (y = 4.0 m height); packaging for a second Mac.
-
-### 2026-11-22 16:42 CET -- Claude Code (coordinator, user-driven session)
-- State: Packaged copy for another Mac merged (71c660e), built on the Mac at `dist/spacebodyflow-mac-71c660e.zip`, checked in a clean environment there (task notes). [todo] until it runs on the second Mac.
-- Decisions: Bundle a standalone Python with the packages installed instead of a venv (venvs hold absolute paths) or a first-run pip install (needs network and Homebrew Python). Not signed or notarised; the user removes the quarantine flag once. Calibrations and lens models are not copied; `marks.json` is.
-- Next steps: User copies the zip to the second Mac, follows `README.txt`, and reports whether the app window opens and the cameras start.
-- Open questions: Dots leaving the volume; fluid file size; volume axes on the Mac (y = 4.0 m height); whether the second Mac is Apple Silicon (the package is arm64 only).
+Entries from 2026-11-16 to 2026-11-22 16:42: `docs/plan-archive/2026-11.md`.
 
 ### 2026-11-22 16:56 CET -- Claude Code (coordinator, user-driven session)
 - State: Second Mac reported `camera-capture --list` died with SIGABRT. The packaged helper needed macOS 27.2 (swiftc default target); rebuilt for macOS 14, package floor check added (merges 8086bf7, 7eeb17e). New package `dist/spacebodyflow-mac-7eeb17e.zip` on the Mac. [todo] until it runs on the second Mac.
