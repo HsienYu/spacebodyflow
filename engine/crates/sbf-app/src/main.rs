@@ -1389,8 +1389,15 @@ impl App {
                 },
                 step as f64 / 60.0
             ),
-            Err(e) => e,
+            Err(e) => {
+                let e = format!("{e} (press Whole take to clear the range)");
+                self.export_error = Some(e.clone());
+                e
+            }
         };
+        if self.status.starts_with("In ") || self.status.starts_with("Out ") {
+            self.export_error = None;
+        }
     }
     fn do_transport(&mut self, action: TransportAction) {
         if matches!(
@@ -1667,14 +1674,8 @@ impl App {
                     self.trail_markers.clear();
                     self.status = "Range cleared".into();
                 }
-                if let (Some(start), Some(end)) =
-                    (self.trail_markers.in_step, self.trail_markers.out_step)
-                {
-                    ui.monospace(format!(
-                        "In {:.2} s   Out {:.2} s",
-                        start as f32 / 60.0,
-                        end as f32 / 60.0
-                    ));
+                if let Some(t) = &self.state.timeline {
+                    ui.monospace(self.trail_markers.describe(t.take().steps.len()));
                 }
             });
         }
@@ -1933,15 +1934,30 @@ impl App {
                     egui::Slider::new(&mut self.trail_options.sample_every_steps, 1..=120)
                         .text("Sample every steps"),
                 );
-                if self.state.timeline.is_none() {
+                if let Some(t) = &self.state.timeline {
+                    let max = t.take().steps.len();
+                    match self.trail_markers.range(max) {
+                        Ok(_) => ui.label(format!("Range: {}", self.trail_markers.describe(max))),
+                        Err(e) => ui.colored_label(egui::Color32::YELLOW, format!("Range: {e}")),
+                    };
+                    ui.horizontal(|ui| {
+                        if ui.button("Set In here").clicked() {
+                            self.set_range_action(RangeAction::SetIn);
+                        }
+                        if ui.button("Set Out here").clicked() {
+                            self.set_range_action(RangeAction::SetOut);
+                        }
+                        if ui.button("Whole take").clicked() {
+                            self.trail_markers.clear();
+                            self.status = "Range: whole take".into();
+                        }
+                    });
+                    ui.small("Move the timeline, then Set In / Set Out (keys I / O). No range: whole take.");
+                } else {
                     ui.colored_label(
                         egui::Color32::YELLOW,
-                        "Motion trail needs Playback and an In/Out range",
+                        "Motion trail needs a take: choose it under Take, then Open",
                     );
-                } else if let Some(t) = &self.state.timeline {
-                    if let Err(e) = self.trail_markers.range(t.take().steps.len()) {
-                        ui.colored_label(egui::Color32::YELLOW, e);
-                    }
                 }
                 if self.trail_options.style == TrailStyle::FlowLines {
                     ui.add(
@@ -3352,6 +3368,25 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => self.frame(),
+            // I / O set the trail range even while a slider or button holds egui focus;
+            // only a text field being edited keeps them.
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if event.state == ElementState::Pressed
+                && response.consumed
+                && !self.egui_ctx.text_edit_focused()
+                && matches!(&event.logical_key, Key::Character(s)
+                    if s.chars().next().and_then(|c| range_key_action(c, false)).is_some()) =>
+            {
+                if let Key::Character(s) = &event.logical_key {
+                    if let Some(action) = s.chars().next().and_then(|c| range_key_action(c, false))
+                    {
+                        self.set_range_action(action);
+                    }
+                }
+            }
             _ if response.consumed => {}
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if self.egui_ctx.egui_wants_keyboard_input() {

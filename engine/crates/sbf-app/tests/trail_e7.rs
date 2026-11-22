@@ -62,7 +62,12 @@ fn trail_markers_keys_and_naming_respect_focus_and_order() {
         TrailRange::new(10, 30, 125).unwrap()
     );
     markers.clear();
-    assert!(markers.range(125).is_err());
+    // No range set: the whole take (2026-11-22, the user was stuck on "Set In first").
+    assert_eq!(
+        markers.range(125).unwrap(),
+        TrailRange::new(0, 125, 125).unwrap()
+    );
+    assert_eq!(markers.describe(125), "Whole take 0.00 to 2.08 s");
     let path = trail_default_path(Path::new("/tmp"), "a take", 30, 210, "flow-lines", "glb");
     assert_eq!(
         path.file_name().unwrap(),
@@ -385,4 +390,30 @@ fn trail_cancel_halfway_leaves_no_file() {
         "halfway cancellation still exported a file"
     );
     assert!(!path.exists(), "halfway cancellation left a partial file");
+}
+
+#[test]
+fn trail_range_defaults_to_take_ends_when_one_marker_is_missing() {
+    let mut markers = TrailMarkers::default();
+    markers.set_in(30, 240).unwrap();
+    assert_eq!(
+        markers.range(240).unwrap(),
+        TrailRange::new(30, 240, 240).unwrap()
+    );
+    assert_eq!(markers.describe(240), "In 0.50 s to end 4.00 s");
+    let mut markers = TrailMarkers::default();
+    markers.set_out(90, 240).unwrap();
+    assert_eq!(
+        markers.range(240).unwrap(),
+        TrailRange::new(0, 90, 240).unwrap()
+    );
+    assert_eq!(markers.describe(240), "Start 0.00 s to Out 1.50 s");
+    markers.set_in(60, 240).unwrap();
+    assert_eq!(markers.describe(240), "In 1.00 s to Out 1.50 s");
+    // In at the very end with no Out leaves nothing to export: a clear error, no panic.
+    let mut markers = TrailMarkers::default();
+    markers.set_in(240, 240).unwrap();
+    assert!(markers.range(240).is_err());
+    // An empty take has no range at all.
+    assert!(TrailMarkers::default().range(0).is_err());
 }
