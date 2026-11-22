@@ -2048,6 +2048,10 @@ impl App {
             if self.input_mode == InputMode::External { ui.label(format!("{} ({})", self.source, input_space_label(self.space))); }
             ui.label(format!("{:.1} packets/s  age {}  rejected {}", self.packet_rate, packet_age_label(self.last_packet_at.map(|t| now.duration_since(t))), self.rejected));
             ui.label(tracking_status(self.tracked_count,self.outside_count));
+            let senders = self.receiver.as_ref().map_or(0, |r| r.active_senders(Duration::from_secs(2)));
+            if senders > 1 {
+                ui.colored_label(egui::Color32::from_rgb(255, 110, 100), format!("{senders} sensing processes are sending: an older one is still running and makes the view flicker. Quit the app and restart the Mac to stop it."));
+            }
         });
         ui.horizontal_wrapped(|ui| {
             let rec = if self.state.recording {
@@ -3946,6 +3950,14 @@ fn draw_calibration_preview(
     }
 }
 impl ApplicationHandler for App {
+    /// Cmd-Q on macOS ends the event loop without CloseRequested; stop sensing here too, or it
+    /// keeps running in its own process group after the app is gone.
+    fn exiting(&mut self, _el: &ActiveEventLoop) {
+        if let Some(s) = &mut self.supervisor {
+            s.stop();
+        }
+        self.calibration = None;
+    }
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if self.window.is_some() {
             return;

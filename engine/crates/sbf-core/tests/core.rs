@@ -721,3 +721,49 @@ fn engine_keeps_moving_dots_after_sensing_restart() {
         .unwrap();
     assert_ne!(engine.dancer_position().unwrap(), before);
 }
+
+#[test]
+fn receiver_counts_each_process_sending_poses() {
+    // An old sensing process left running after the app quit sends alongside the new one;
+    // the app warns when it sees more than one sender (user, 2026-11-22: flicker, area size jumping).
+    let receiver = UdpPoseReceiver::bind("127.0.0.1:0").unwrap();
+    let window = std::time::Duration::from_secs(2);
+    assert_eq!(receiver.active_senders(window), 0);
+    let first = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let second = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let send = |s: &std::net::UdpSocket, n: u64| {
+        s.send_to(
+            &serde_json::to_vec(&pose(1.0, Space::Room, n)).unwrap(),
+            receiver.local_addr(),
+        )
+        .unwrap();
+    };
+    send(&first, 1);
+    send(&first, 2);
+    let started = std::time::Instant::now();
+    while receiver.active_senders(window) < 1 {
+        assert!(started.elapsed() < window);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(receiver.active_senders(window), 1);
+    send(&second, 3);
+    while receiver.active_senders(window) < 2 {
+        assert!(started.elapsed() < window);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    // Senders that have gone quiet stop counting.
+    std::thread::sleep(std::time::Duration::from_millis(60));
+    assert_eq!(
+        receiver.active_senders(std::time::Duration::from_millis(30)),
+        0
+    );
+    // Rejected datagrams do not count as a sensing process.
+    let junk = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    junk.send_to(b"garbage", receiver.local_addr()).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(
+        receiver.active_senders(std::time::Duration::from_millis(40)),
+        0
+    );
+}
