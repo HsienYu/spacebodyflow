@@ -687,7 +687,12 @@ impl ClickSession {
 }
 /// Pass or fail for a solved calibration, with what to do next. At most 5 px per camera is
 /// usable, under 3 px is good; above that the stereo matcher refuses most pairings.
-pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
+pub fn calibration_verdict(results: &[CalibrationResult], tolerance_px: f32) -> (bool, String) {
+    let tolerance = if tolerance_px.is_finite() {
+        tolerance_px.max(1.0)
+    } else {
+        5.0
+    };
     let side = |i: usize| if i == 0 { "A" } else { "B" };
     let list = results
         .iter()
@@ -702,10 +707,6 @@ pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
         })
         .collect::<Vec<_>>()
         .join(", ");
-    let failed: Vec<&CalibrationResult> = results
-        .iter()
-        .filter(|r| !(r.rms_px.is_finite() && r.rms_px <= 5.0))
-        .collect();
     if results.len() != 2 {
         return (
             false,
@@ -715,6 +716,10 @@ pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
             ),
         );
     }
+    let failed: Vec<&CalibrationResult> = results
+        .iter()
+        .filter(|r| !(r.rms_px.is_finite() && r.rms_px <= tolerance))
+        .collect();
     if !failed.is_empty() {
         let worst = failed
             .iter()
@@ -724,16 +729,24 @@ pub fn calibration_verdict(results: &[CalibrationResult]) -> (bool, String) {
         return (
             false,
             format!(
-                "Calibration failed: {list}. Each camera must be at most 5 px (under 3 px is good); \
+                "Calibration failed: {list}. Each camera must be at most {tolerance:.0} px (under 3 px is good); \
                  with this calibration tracking refuses people. Likely causes: wide-angle lens \
                  distortion (do the lens step), the marks table not matching the tape, or a \
                  misclicked or swapped mark (largest error at mark {worst}). Adjust the points or \
-                 the table and press Calibrate again."
+                 the table and press Calibrate again, or raise the tolerance for a quick test."
             ),
         );
     }
     if results.iter().all(|r| r.rms_px < 3.0) {
         (true, format!("Calibration good: {list}."))
+    } else if results.iter().any(|r| r.rms_px > 5.0) {
+        (
+            true,
+            format!(
+                "Calibration passes the test tolerance {tolerance:.0} px: {list}. Accuracy is reduced \
+                 (positions can be off by tens of centimetres); for real use get each camera to at most 5 px."
+            ),
+        )
     } else {
         (
             true,

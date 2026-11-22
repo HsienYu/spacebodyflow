@@ -244,13 +244,14 @@ def triangulate(ua,ub,K,Ra,ta,Rb,tb,max_residual_px=8.,min_baseline_m=.05):
 
 
 class JointTracker:
-    def __init__(self,Ka,pose_a,pose_b,Kb=None):
+    def __init__(self,Ka,pose_a,pose_b,Kb=None,max_residual_px=8.):
         self.Ka=np.asarray(Ka); self.Kb=np.asarray(Kb) if Kb is not None else self.Ka
+        self.max_residual_px=float(max_residual_px)
         self.a=pose_a; self.b=pose_b; self.last={}
     def update(self,name,ua,confa,ub,confb,t_ns):
         point=None; confidence=0.
         if ua is not None and ub is not None:
-            point=triangulate(ua,ub,self.Ka,*self.a,*self.b) if np.allclose(self.Ka,self.Kb) else triangulate_two(ua,ub,self.Ka,*self.a,self.Kb,*self.b)
+            point=triangulate_two(ua,ub,self.Ka,*self.a,self.Kb,*self.b,max_residual_px=self.max_residual_px)
             if point is not None:
                 self.last[name]=(point,t_ns)
                 confidence=min(confa,confb)
@@ -374,29 +375,40 @@ def _epipolar_cost(a, b, Ka, pose_a, Kb, pose_b):
     return float(np.median(errors))
 
 
-def _ankles_near_floor(a, b, Ka, pose_a, Kb, pose_b):
+def _ankles_near_floor(a, b, Ka, pose_a, Kb, pose_b, residual_px=20.):
     ankle_heights = []
     for name in ('left_ankle', 'right_ankle'):
         if name in a and name in b and min(a[name][1], b[name][1]) >= .5:
             point = triangulate_two(a[name][0], b[name][0], Ka, *pose_a, Kb, *pose_b,
-                                    max_residual_px=20.)
+                                    max_residual_px=residual_px)
             if point is not None: ankle_heights.append(point[1])
     return bool(ankle_heights) and -.25 <= float(np.median(ankle_heights)) <= .35
 
 
-def matching_threshold_px(calibration_rms_px=(0., 0.), override=None):
-    """Noise allowance plus combined calibration error, capped at the 5 px warning level."""
+def check_tolerance(tolerance_px):
+    """None (the 5 px default) or a test tolerance from 1 to 100 px."""
+    if tolerance_px is None: return None
+    t=float(tolerance_px)
+    if not math.isfinite(t) or not 1 <= t <= 100: raise ValueError('calibration tolerance must be from 1 to 100 px')
+    return t
+
+
+def matching_threshold_px(calibration_rms_px=(0., 0.), override=None, tolerance_px=None):
+    """Noise allowance plus combined calibration error, each capped at the tolerance
+    (5 px by default, the warning level; higher only for quick tests with a poor calibration)."""
+    cap = check_tolerance(tolerance_px) or 5.
     if len(calibration_rms_px) != 2 or any(not math.isfinite(r) or r < 0 for r in calibration_rms_px):
         raise ValueError('calibration RMS must contain two finite nonnegative values')
     if override is not None:
-        if not math.isfinite(override) or not 1 <= override <= 20:
-            raise ValueError('match threshold must be from 1 to 20 px')
+        # The CLI limits --match-threshold-px to 20 px; a tolerance-derived threshold can be higher.
+        if not math.isfinite(override) or not 1 <= override <= 200:
+            raise ValueError('match threshold must be from 1 to 200 px')
         return float(override)
-    return 8. + 1.5 * math.hypot(*(min(r, 5.) for r in calibration_rms_px))
+    return 8. + 1.5 * math.hypot(*(min(r, cap) for r in calibration_rms_px))
 
 
 def match_poses(views_a, views_b, Ka, pose_a, Kb, pose_b, threshold_px=None,
-                calibration_rms_px=(0., 0.), diagnostics=None, track_predictions=None):
+                calibration_rms_px=(0., 0.), diagnostics=None, track_predictions=None, residual_px=20.):
     """Global epipolar assignment with a per-pair rejection threshold."""
     threshold = matching_threshold_px(calibration_rms_px, threshold_px)
     for view in [*views_a, *views_b]: _validate_view(view)
@@ -412,12 +424,12 @@ def match_poses(views_a, views_b, Ka, pose_a, Kb, pose_b, threshold_px=None,
                     costs[i][j] = float('inf')
                     continue
                 point = triangulate_two(views_a[i]['pelvis'][0], views_b[j]['pelvis'][0],
-                                        Ka, *pose_a, Kb, *pose_b, max_residual_px=20.)
+                                        Ka, *pose_a, Kb, *pose_b, max_residual_px=residual_px)
                 if point is None:
                     costs[i][j] = float('inf')
                 else:
                     costs[i][j] += 120. * min(np.linalg.norm(point - prior) for prior in track_predictions)
-            elif not _ankles_near_floor(views_a[i], views_b[j], Ka, pose_a, Kb, pose_b):
+            elif not _ankles_near_floor(views_a[i], views_b[j], Ka, pose_a, Kb, pose_b, residual_px):
                 costs[i][j] = float('inf')
     if not track_predictions:
         # A floor-height check alone cannot resolve people whose candidate
@@ -457,13 +469,17 @@ def _body_position(joints):
 class MultiPersonTracker:
     """Associate detections across views, then to persistent 3D person tracks."""
     def __init__(self, Ka, pose_a, Kb, pose_b, area, mode='single', max_people=4,
-                 calibration_rms_px=(0., 0.), match_threshold_px=None):
+                 calibration_rms_px=(0., 0.), match_threshold_px=None, tolerance_px=None):
         if mode not in ('single', 'multi'): raise ValueError('people must be single or multi')
         if not isinstance(max_people, int) or not 1 <= max_people <= 4: raise ValueError('max people must be 1 to 4')
         self.Ka, self.a, self.Kb, self.b = Ka, pose_a, Kb, pose_b
         self.area, self.mode, self.max_people = area, mode, max_people
         self.calibration_rms_px = calibration_rms_px
-        self.match_threshold_px = matching_threshold_px(calibration_rms_px, match_threshold_px)
+        self.tolerance_px = check_tolerance(tolerance_px)
+        self.match_threshold_px = matching_threshold_px(calibration_rms_px, match_threshold_px, self.tolerance_px)
+        # Per-joint reprojection limits grow with the tolerance; the defaults are unchanged.
+        self.joint_residual_px = 8. if self.tolerance_px is None else max(8., 2 * self.tolerance_px)
+        self.check_residual_px = 20. if self.tolerance_px is None else max(20., 2 * self.tolerance_px)
         self.tracks = {}; self.next_id = 0; self.id_switches = 0
 
     def _fuse(self, tracker, a, b, t_ns):
@@ -482,11 +498,12 @@ class MultiPersonTracker:
                        for track in self.tracks.values()]
         pairs, unmatched_a, unmatched_b = match_poses(views_a, views_b, self.Ka, self.a, self.Kb, self.b,
                                                       self.match_threshold_px, diagnostics=diagnostics,
-                                                      track_predictions=predictions)
+                                                      track_predictions=predictions,
+                                                      residual_px=self.check_residual_px)
         detected = len(pairs) + len(unmatched_a) + len(unmatched_b)
         candidates = []
         for i, j in pairs:
-            temp = JointTracker(self.Ka, self.a, self.b, self.Kb)
+            temp = JointTracker(self.Ka, self.a, self.b, self.Kb, self.joint_residual_px)
             joints = self._fuse(temp, views_a[i], views_b[j], t_ns)
             position = _floor_point(joints)
             pelvis = _body_position(joints)
@@ -532,7 +549,7 @@ class MultiPersonTracker:
                    and np.linalg.norm(pelvis-track['position3d']) < .75
                    for ident, track in self.tracks.items()):
                 self.id_switches += 1
-            tracker = JointTracker(self.Ka, self.a, self.b, self.Kb)
+            tracker = JointTracker(self.Ka, self.a, self.b, self.Kb, self.joint_residual_px)
             joints = self._fuse(tracker, views_a[i], views_b[j], t_ns)
             if _joint_position(joints, 'pelvis') is None:
                 pelvis = np.array([position[0], 1., position[1]])

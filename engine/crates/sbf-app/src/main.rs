@@ -1879,6 +1879,7 @@ impl App {
                     ui.label("Max people");
                     ui.add(egui::Slider::new(&mut self.tracking.max_people,1..=4));
                 }
+                tolerance_combo(ui, "tolerance-input", &mut self.tracking.tolerance_px);
                 if self.tracking.needs_restart(&before, self.input_mode == InputMode::Cameras &&
                     self.supervisor.as_ref().is_some_and(|s| matches!(s.phase(),SourcePhase::Preparing | SourcePhase::Live))) {
                     self.status = "Tracking changed; restarting sensing source".into();
@@ -2377,6 +2378,15 @@ impl App {
                 close = true;
             }
         });
+        ui.horizontal(|ui| {
+            let before = self.tracking.tolerance_px;
+            tolerance_combo(ui, "tolerance-calibration", &mut self.tracking.tolerance_px);
+            if self.tracking.tolerance_px != before {
+                if let Err(e) = self.tracking.save(&self.storage.tracking_settings()) {
+                    screen.status = e;
+                }
+            }
+        });
         ui.label("The running sensing source was stopped. Keep both cameras fixed while clicking the measured marks.");
         if !screen.status.is_empty() {
             ui.label(&screen.status);
@@ -2391,7 +2401,7 @@ impl App {
         let next = if screen.solve_rx.is_some() {
             "Calibrating… keep the cameras still.".to_string()
         } else if let Some(results) = &screen.result {
-            let (ok, verdict) = calibration_verdict(results);
+            let (ok, verdict) = calibration_verdict(results, self.tracking.tolerance_px);
             if ok {
                 format!(
                     "{verdict} Saved for both cameras: press Accept, then Start the cameras to test."
@@ -3420,6 +3430,28 @@ impl App {
             "FPS {:.1} sim {:.2} ms render {:.2} ms",
             self.fps, self.sim_ms, self.render_ms
         ));
+    }
+}
+/// Calibration tolerance presets; a combo (not a drag) so sensing restarts once per change.
+fn tolerance_combo(ui: &mut egui::Ui, id: &str, tolerance: &mut f32) {
+    let label = |t: f32| {
+        if t <= 5.0 {
+            "Tolerance 5 px (normal)".to_string()
+        } else {
+            format!("Tolerance {t:.0} px (quick test)")
+        }
+    };
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(label(*tolerance))
+        .show_ui(ui, |ui| {
+            for t in [5.0, 10.0, 20.0, 30.0, 50.0] {
+                ui.selectable_value(tolerance, t, label(t));
+            }
+        })
+        .response
+        .on_hover_text("Accepted calibration error. 5 px is normal. Higher lets you test tracking with a poor calibration; positions are less accurate.");
+    if *tolerance > 5.0 {
+        ui.colored_label(egui::Color32::YELLOW, "test tolerance");
     }
 }
 fn draw_calibration_preview(ui: &mut egui::Ui, screen: &mut CalibrationUi, side: usize) {
