@@ -264,7 +264,7 @@ impl CalibrationUi {
     fn solve(&mut self) -> Result<(), String> {
         self.clicks.marks.validate()?;
         if !self.clicks.ready() {
-            return Err("Click or mark every point in both previews first".into());
+            return Err("Click mark 0 and at least 3 more marks in both previews first".into());
         }
         if self.solve_rx.is_some() {
             return Err("Calibration is already running".into());
@@ -2153,13 +2153,12 @@ impl App {
             }
             if ui
                 .add_enabled(
-                    screen.clicks.ready()
-                        && screen.clicks.marks.validate().is_ok()
-                        && screen.solve_rx.is_none()
-                        && screen
+                    screen.clicks.can_calibrate(
+                        screen
                             .preview
                             .as_ref()
                             .is_some_and(|p| p.phase() == PreviewPhase::Live),
+                    ) && screen.solve_rx.is_none(),
                     egui::Button::new("Calibrate"),
                 )
                 .clicked()
@@ -2189,9 +2188,22 @@ impl App {
                 preview.message()
             ));
         }
-        if let Err(e) = screen.clicks.marks.validate() {
-            ui.colored_label(egui::Color32::RED, e);
-        }
+        let next = if screen.solve_rx.is_some() {
+            "Calibrating… keep the cameras still.".to_string()
+        } else if screen.result.is_some() {
+            "Calibration saved for both cameras. Check the RMS below (green is good), press Accept, then Start the cameras to test.".to_string()
+        } else {
+            screen.clicks.next_step(
+                screen
+                    .preview
+                    .as_ref()
+                    .is_some_and(|p| p.phase() == PreviewPhase::Live),
+            )
+        };
+        ui.colored_label(
+            egui::Color32::from_rgb(120, 200, 255),
+            egui::RichText::new(format!("Next: {next}")).strong(),
+        );
         ui.columns(2, |cols| {
             for side in 0..2 {
                 draw_calibration_preview(&mut cols[side], screen, side);

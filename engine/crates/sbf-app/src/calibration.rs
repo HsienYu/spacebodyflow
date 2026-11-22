@@ -286,17 +286,19 @@ impl ClickSession {
             self.history[side].clear();
         }
     }
+    /// Each view has mark 0 and at least 4 clicked marks. Marks not clicked yet are skipped
+    /// (sent to sensing as null, like hidden ones); more clicked marks give better accuracy.
     pub fn ready(&self) -> bool {
-        (0..2).all(|side| {
-            self.next_index(side).is_none()
-                && self.point(side, 0).is_some()
-                && self
-                    .states(side)
-                    .iter()
-                    .filter(|c| matches!(c, Click::Point(_)))
-                    .count()
-                    >= 4
-        })
+        (0..2).all(|side| self.side_ready(side))
+    }
+    fn side_ready(&self, side: usize) -> bool {
+        self.point(side, 0).is_some()
+            && self
+                .states(side)
+                .iter()
+                .filter(|c| matches!(c, Click::Point(_)))
+                .count()
+                >= 4
     }
     pub fn json(&self, cameras: [(&str, &str, [u32; 2]); 2]) -> Result<String, String> {
         if !self.ready() {
@@ -594,5 +596,74 @@ impl Drop for PreviewSession {
         for handle in self.readers.drain(..) {
             let _ = handle.join();
         }
+    }
+}
+impl ClickSession {
+    fn describe_mark(&self, i: usize) -> String {
+        let p = self.marks.marks()[i];
+        format!("mark {i} (x {:.2}, y {:.2}, z {:.2})", p[0], p[1], p[2])
+    }
+    /// What the user should do next on the calibration screen, in one sentence or two.
+    pub fn next_step(&self, preview_live: bool) -> String {
+        if let Err(e) = self.marks.validate() {
+            return format!("Fix the marks table first: {e}");
+        }
+        if !preview_live {
+            return "Wait until both camera previews show live video.".into();
+        }
+        const NAMES: [&str; 2] = ["A", "B"];
+        for side in 0..2 {
+            if self.side_ready(side) {
+                continue;
+            }
+            let cam = NAMES[side];
+            let Some(i) = self.next_index(side) else {
+                return format!(
+                    "Camera {cam}: too many marks hidden. Undo or Clear, then click mark 0 and at least 3 more."
+                );
+            };
+            let mut g = format!(
+                "Camera {cam}: click {} in the {cam} preview (mark 0 and at least 4 marks per camera).",
+                self.describe_mark(i)
+            );
+            let y = self.marks.marks()[i][1];
+            if y.abs() > 1e-6 {
+                g.push_str(&format!(
+                    " Mark {i} is {y:.2} m above the floor: hold an object at that height, or press Hide {cam} or Delete."
+                ));
+            } else if i > 0 {
+                g.push_str(&format!(
+                    " Not visible from this camera: press Hide {cam} on row {i}."
+                ));
+            }
+            return g;
+        }
+        let mut skipped: Vec<usize> = (0..self.marks.marks().len())
+            .filter(|&i| (0..2).any(|side| self.states(side).get(i) == Some(&Click::Pending)))
+            .collect();
+        skipped.dedup();
+        if skipped.is_empty() {
+            return "All marks set: press Calibrate.".into();
+        }
+        let list = skipped
+            .iter()
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let mut g = format!(
+            "Ready: press Calibrate. Marks {list} are not clicked and will be skipped; click them first for better accuracy."
+        );
+        for &i in &skipped {
+            let y = self.marks.marks()[i][1];
+            if y.abs() > 1e-6 {
+                g.push_str(&format!(
+                    " Note: mark {i} is {y:.2} m above the floor, so it needs an object at that height."
+                ));
+            }
+        }
+        g
+    }
+    pub fn can_calibrate(&self, preview_live: bool) -> bool {
+        preview_live && self.marks.validate().is_ok() && self.ready()
     }
 }
