@@ -123,19 +123,7 @@ Engine work is kept product code: full TDD (Section 5). Two-camera sensing is hy
 
 ## Handoff Log
 
-Entries from 2026-11-16 to 2026-11-22 14:37: `docs/plan-archive/2026-11.md`.
-
-### 2026-11-22 15:08 CET -- Claude Code (coordinator, user-driven session)
-- State: Live camera preview (29b03a3) and one-camera mode (c2b77fc) merged, pushed, built on the Mac (task notes). Both [todo] until the user checks them with real cameras.
-- Decisions: Preview frames travel from sensing (which owns the cameras) to the app as one JPEG datagram each rather than a second camera session in the app; one-camera depth from floor contact with each joint on its own image ray, so the skeleton always lines up with the image and only relative depth comes from MediaPipe.
-- Next steps: User runs `tests/manual/one-camera.md` and looks at the preview while tracking; if MediaPipe world z points the other way, flip the sign in `lift_mono` (crouch and lean tests show it).
-- Open questions: Dots leaving the volume; fluid file size; volume axes on the Mac (y = 4.0 m height).
-
-### 2026-11-22 15:13 CET -- Claude Code (coordinator, user-driven session)
-- State: User: "preview 攝影機開了就斷掉了". Cause: macOS refuses UDP datagrams larger than the socket send buffer (net.inet.udp.maxdgram 9216 bytes; measured on the Mac: 9300 bytes "Message too long"); preview JPEGs of real frames are 10 to 30 KB, so only the first dark frames arrived, and the send error was swallowed. Fixed (merge 57482f9): both senders request a 64 KB send buffer and a failed preview send prints one warning; sensing 89 passed. Verified on the Mac: a 27370-byte preview sent and received, 0 errors. Sensing must be restarted (Stop, Start) to load it; the app needs no rebuild.
-- Decisions: Fix the socket rather than shrink previews below 9 KB; the same limit would have broken multi-person pose packets.
-- Next steps: User restarts the camera source and checks the preview. The user's one-camera run (tolerance 50, RMS 13.8 px, no lens step) counted people mostly as outside: the floor position from a 13.8 px calibration without the lens model is likely off; the lens step and a corner check (`tests/manual/one-camera.md` step 1) come next.
-- Open questions: Dots leaving the volume; fluid file size; volume axes on the Mac (y = 4.0 m height).
+Entries from 2026-11-16 to 2026-11-22 15:13: `docs/plan-archive/2026-11.md`.
 
 ### 2026-11-22 16:37 CET -- Claude Code (coordinator, user-driven session)
 - State: Restart rejection fixed, annotated one-camera preview and Center on taped area merged (bc401dd), pushed, built on the Mac (task notes). [todo] until the user checks them.
