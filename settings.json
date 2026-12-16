@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "volume_size_m": [
+    6.0,
+    6.0,
+    6.0
+  ],
+  "spacing_m": 0.1,
+  "initial_xz_m": [
+    3.0,
+    3.0
+  ],
+  "placement": "Free",
+  "mode": "Persist",
+  "sensitivity": 18.0,
+  "stiffness": 12.0,
+  "damping": 5.0,
+  "restitution": 0.65,
+  "influence_radius_m": 0.16,
+  "pose_listen_addr": "127.0.0.1:9600",
+  "keyframe_interval_steps": 60
+}
